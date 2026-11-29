@@ -26,10 +26,12 @@ DEFAULT_CSV = Path("results/matrix.csv")
 # Standardized Publication Nomenclature
 DISPLAY_NAME_MAP = {
     "ppo_padded_all": "UC",
-    "ppo_new_self": "ppo[new]",
+    "ppo_new_self": "ppo[new] (legacy)",
+    "ppo_new_self_matched": "ppo[new]",
     "ppo_fr_self": "ppo[fr,self]",
     "ppo_fr_bc": "ppo[fr,bc]",
     "ppo_sp": "ppo[self]",
+    "ppo": "ppo[self]",
     "ppo_bc": "ppo[bc]",
     "bc": "bc",
     "greedy": "greedy",
@@ -70,7 +72,9 @@ raw_df["agent_0_display"] = raw_df["agent_0"].map(get_display_name)
 raw_df["agent_1_display"] = raw_df["agent_1"].map(get_display_name)
 
 all_raw_agents = sorted(list(set(raw_df["agent_0"].unique()) | set(raw_df["agent_1"].unique())))
-all_display_agents = [get_display_name(a) for a in all_raw_agents]
+all_display_agents = list(dict.fromkeys(get_display_name(a) for a in all_raw_agents))
+row_display_options = sorted(raw_df["agent_0_display"].unique())
+col_display_options = sorted(raw_df["agent_1_display"].unique())
 all_levels = sorted(raw_df["level"].unique())
 
 st.sidebar.markdown("---")
@@ -81,6 +85,8 @@ preset = st.sidebar.selectbox(
     options=[
         "Custom Selection",
         "Full Matrix (All Agents)",
+        "Replication Check (ppo[new] vs ppo[self])",
+        "PPO Variants vs greedy (4x1)",
         "FrameStack vs Baseline (ppo[fr,self] vs ppo[self])",
         "Human-Aware Comparison (ppo[fr,bc] vs ppo[bc] & bc)",
         "Partner Test with greedy",
@@ -90,26 +96,38 @@ preset = st.sidebar.selectbox(
 
 # Presets mapping
 if preset == "Full Matrix (All Agents)":
-    default_rows = all_display_agents
-    default_cols = all_display_agents
-elif preset == "FrameStack Focus (ppo[fr,self] vs ppo[self])":
+    default_rows = row_display_options
+    default_cols = col_display_options
+elif preset == "Replication Check (ppo[new] vs ppo[self])":
+    candidates = [get_display_name(a) for a in ["ppo_new_self_matched", "ppo_new_self", "ppo_sp"]]
+    default_rows = [a for a in candidates if a in row_display_options] or row_display_options
+    default_cols = [a for a in candidates if a in col_display_options] or col_display_options
+elif preset == "PPO Variants vs greedy (4x1)":
+    candidate_rows = [
+        get_display_name(a)
+        for a in ["ppo_new_self_matched", "ppo_new_self", "ppo_fr_self", "ppo_fr_bc", "ppo_sp", "ppo_padded_all"]
+    ]
+    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
+    greedy_name = get_display_name("greedy")
+    default_cols = [greedy_name] if greedy_name in col_display_options else col_display_options
+elif preset == "FrameStack vs Baseline (ppo[fr,self] vs ppo[self])":
     candidate_rows = [get_display_name("ppo_fr_self"), get_display_name("ppo_fr_bc")]
-    default_rows = [a for a in candidate_rows if a in all_display_agents] or all_display_agents
+    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
     candidate_cols = [get_display_name(a) for a in ["greedy", "ppo_sp", "bc", "ppo_fr_self"]]
-    default_cols = [a for a in candidate_cols if a in all_display_agents] or all_display_agents
-elif preset == "Benchmark Comparison (ppo[fr,self] vs ppo[self] & bc)":
-    candidate_rows = [get_display_name("ppo_fr_self"), get_display_name("ppo_sp")]
-    default_rows = [a for a in candidate_rows if a in all_display_agents] or all_display_agents
-    candidate_cols = [get_display_name(a) for a in ["greedy", "ppo_sp", "bc", "ppo_fr_self"]]
-    default_cols = [a for a in candidate_cols if a in all_display_agents] or all_display_agents
+    default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
+elif preset == "Human-Aware Comparison (ppo[fr,bc] vs ppo[bc] & bc)":
+    candidate_rows = [get_display_name(a) for a in ["ppo_fr_bc", "ppo_bc", "ppo_fr_self", "ppo_sp"]]
+    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
+    candidate_cols = [get_display_name(a) for a in ["bc", "ppo_bc", "greedy", "ppo_sp"]]
+    default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
 elif preset == "Partner Test with greedy":
     candidate_rows = [get_display_name(a) for a in ["ppo_fr_self", "ppo_fr_bc", "ppo_sp", "greedy"]]
-    default_rows = [a for a in candidate_rows if a in all_display_agents] or all_display_agents
+    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
     candidate_cols = [get_display_name("greedy"), get_display_name("ppo_sp")]
-    default_cols = [a for a in candidate_cols if a in all_display_agents] or all_display_agents
+    default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
 else:
-    default_rows = all_display_agents
-    default_cols = all_display_agents
+    default_rows = row_display_options
+    default_cols = col_display_options
 
 # Filter controls
 st.sidebar.markdown("---")
@@ -117,14 +135,14 @@ st.sidebar.header("Custom Matrix Dimensions")
 
 selected_rows = st.sidebar.multiselect(
     "Chef 0 (Red Hat - Rows)",
-    options=all_display_agents,
-    default=[a for a in default_rows if a in all_display_agents],
+    options=row_display_options,
+    default=[a for a in default_rows if a in row_display_options],
 )
 
 selected_cols = st.sidebar.multiselect(
     "Chef 1 (Blue Hat - Columns)",
-    options=all_display_agents,
-    default=[a for a in default_cols if a in all_display_agents],
+    options=col_display_options,
+    default=[a for a in default_cols if a in col_display_options],
 )
 
 selected_levels = st.sidebar.multiselect(
@@ -174,8 +192,10 @@ def render_matrix(
     subtitle: str = "",
     cbar_max: float = 250.0,
 ) -> None:
-    # Ensure ordered according to sidebar selection
-    pivot = pivot_table.reindex(index=selected_rows, columns=selected_cols).fillna(0.0)
+    # Ensure ordered according to sidebar selection without inventing 0.0 for unmeasured cells.
+    pivot = pivot_table.reindex(index=selected_rows, columns=selected_cols)
+    has_values = not pivot.isna().all().all()
+    max_val = float(np.nanmax(pivot.values)) if has_values else 10.0
 
     # Dynamic figure sizing: does not need to be square!
     n_rows = max(1, len(selected_rows))
@@ -187,12 +207,13 @@ def render_matrix(
 
     sns.heatmap(
         pivot,
+        mask=pivot.isna(),
         annot=True,
         fmt=".1f",
         cmap="YlGnBu",
         cbar=True,
         vmin=0.0,
-        vmax=max(cbar_max, float(pivot.values.max() if len(pivot.values) else 10.0)),
+        vmax=max(cbar_max, max_val),
         linewidths=1.2,
         linecolor="#1e293b",
         ax=ax,
@@ -232,7 +253,10 @@ with tabs[0]:
         "Rows represent **Chef 0 (Red)**; Columns represent **Chef 1 (Blue)**."
     )
 
-    macro_pivot = df.pivot_table(
+    layout_means = df.groupby(
+        ["level", "agent_0_display", "agent_1_display"], as_index=False
+    )["score"].mean()
+    macro_pivot = layout_means.pivot_table(
         index="agent_0_display",
         columns="agent_1_display",
         values="score",
@@ -333,10 +357,17 @@ for idx, lvl in enumerate(selected_levels, start=2):
             values="score",
             aggfunc="mean",
         )
+        pair_counts = level_df.groupby(["agent_0_display", "agent_1_display"]).size()
+        if len(pair_counts) == 0:
+            trial_note = "no recorded trials"
+        elif pair_counts.min() == pair_counts.max():
+            trial_note = f"{int(pair_counts.iloc[0])} trials per pair"
+        else:
+            trial_note = f"{int(pair_counts.min())}–{int(pair_counts.max())} trials per pair"
         render_matrix(
             level_pivot,
             title=f"Coordination Matrix - {lvl}",
-            subtitle=f"Average score across 20 trials on {lvl}.",
+            subtitle=f"Average score across {trial_note} on {lvl}.",
         )
 
 # 4. Raw Data Tab
@@ -362,15 +393,16 @@ with st.expander("Scientific Notes & Reading Guide", expanded=False):
         """
         - **Nomenclature Guide:**
           - `UC`: Universal Chef PPO policy ($k=4$, 104 ch) trained across all 5 benchmark layouts on 9x5 padded observation grids.
-          - `ppo[new]`: Calibrated vanilla single-frame PPO Self-Play baseline ($k=1$, 26 ch) trained per-layout.
-          - `ppo[fr,self]`: DeepMind Frame-Stack PPO policy ($k=4$, 104 ch) with Carroll et al. LSTM trained in Self-Play.
-          - `ppo[fr,bc]`: DeepMind Frame-Stack PPO policy ($k=4$, 104 ch) with Carroll et al. LSTM trained alongside Human BC model.
-          - `ppo[self]`: Carroll et al. (NeurIPS 2019) Self-Play recurrent LSTM baseline.
-          - `ppo[bc]`: Carroll et al. (NeurIPS 2019) Human-Aware PPO trained with Human BC model.
+          - `ppo[new]`: Feedforward CNN ($k=1$, 26 ch), trained from scratch with each bundled self-play baseline's configuration and budget.
+          - `ppo[new] (legacy)`: Earlier single-frame recurrent run with mismatched training settings.
+          - `ppo[fr,self]`: Custom frame-stacked PPO policy ($k=4$, 104 ch), trained in self-play; existing checkpoints include an LSTM.
+          - `ppo[fr,bc]`: Custom frame-stacked PPO policy ($k=4$, 104 ch), trained alongside BC; existing checkpoints include an LSTM.
+          - `ppo[self]`: Bundled pretrained self-play feedforward CNN. This is the same policy as the GUI's `PPO (Pretrained RL)` / `ppo[self] (Pretrained RL)` entry.
+          - `ppo[bc]`: Bundled PPO trained with a human BC partner; separate from the self-play policy.
           - `bc`: Human Behavior Cloning policy model.
           - `greedy`: Algorithmic heuristic A* motion planner.
           - `random`: Uniform random baseline.
         - **Non-Square Matrices:** Rows and Columns do not need to match. You can inspect isolated 2×3 or 1×6 comparisons.
-        - **Role Asymmetry:** Chef 0 (Red) starts on the left primary station; Chef 1 (Blue) starts on the right support station.
+        - **Role Asymmetry:** Chef indices identify seats; starting positions and possible roles depend on the layout.
         """
     )

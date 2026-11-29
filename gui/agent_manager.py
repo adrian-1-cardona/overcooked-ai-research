@@ -64,6 +64,18 @@ LAYOUT_TO_ASSET_NAME: dict[str, str] = {
 _TRAINER_CACHE: dict[str, Any] = {}
 _CHECKPOINT_POLICY_CACHE: dict[str, Any] = {}
 
+# Live-play labels and benchmark labels refer to the same per-layout SP policy.
+BUNDLED_PPO_LABEL = "ppo[self] (Pretrained RL)"
+BUNDLED_PPO_ALIASES = frozenset({
+    "ppo", "pposp", "ppoself", "ppo[self]", "ppo(self-play)",
+    "ppo(pretrainedrl)", "ppo[pretrainedrl]", "ppopretrainedrl",
+    "ppo[self](pretrainedrl)", "ppopretrain", "ppopretrained",
+})
+
+
+def is_bundled_ppo_alias(name: str) -> bool:
+    return name.lower().replace(" ", "").replace("_", "") in BUNDLED_PPO_ALIASES
+
 
 def evict_trainer_cache(key_substr: str | None = None) -> None:
     """Evict cached trainers from memory when agents are deleted or reset."""
@@ -260,7 +272,7 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
     if agent_type_lower in ("human", "human (keyboard)", "human (chef 0)", "human (chef 1)"):
         agent = InteractiveHumanAgent(agent_index=agent_index)
 
-    elif agent_type_lower in ("ppo", "ppo (self-play)", "ppo_sp"):
+    elif is_bundled_ppo_alias(agent_type_lower):
         if is_ppo_supported(layout_name):
             try:
                 agent = get_ppo_agent(layout_name, agent_index, mdp)
@@ -336,6 +348,12 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
             warning = f"BC human model is not bundled for '{layout_name}'; using Greedy Chef."
             agent = _create_fallback_greedy_agent(mdp, agent_index)
             return agent, warning
+
+    elif agent_type_lower == "ppo_new_self":
+        # Preserve the historical folder ID used in existing matrix files and
+        # the legacy model selector. The bracketed name denotes corrected runs.
+        target = REPO_ROOT / "models/ppo_new_self"
+        return create_agent(f"custom:{target}", agent_index, mdp, layout_name)
 
     elif agent_type.startswith("custom:"):
         model_path = Path(agent_type[len("custom:"):])
@@ -482,17 +500,16 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
             if target.is_dir():
                 return create_agent(f"custom:{target.resolve()}", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
             return _create_fallback_greedy_agent(mdp, agent_index), None
-        elif norm in ("ppo[new]", "pponew", "ppo[new,self]", "pponewself", "ppo_new", "ppo_new_self", "ppo[newself]"):
-            target = REPO_ROOT / 'models' / 'ppo_new_self'
+        elif norm in ("ppo[new]", "pponew", "ppo[new,self]", "pponewself", "ppo[newself]", "pponewselfmatched"):
+            target = REPO_ROOT / 'models' / 'ppo_new_self_matched'
             if target.is_dir():
                 return create_agent(f"custom:{target.resolve()}", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
-            return create_agent("ppo_sp", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
+            warning = "Matched ppo[new] has not been trained. Use an explicit custom path to evaluate a historical model."
+            return _create_fallback_greedy_agent(mdp, agent_index), warning
         elif norm in ("uc", "universalchef", "ppo[uc]", "ppouc", "ppo_uc", "ppo[padded,all]", "ppopaddedall", "ppopadded", "ppo_padded", "ppo_padded_all", "padded_all"):
             target = REPO_ROOT / 'models' / 'ppo_padded_all'
             if target.is_dir():
                 return create_agent(f"custom:{target.resolve()}", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
-            return create_agent("ppo_sp", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
-        elif norm in ("ppo[self]", "ppoself", "ppo_sp", "pposp", "ppo_pretrain"):
             return create_agent("ppo_sp", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
         elif norm in ("ppo[bc]", "ppobc", "ppo_bc", "ppo_bc_pretrain"):
             return create_agent("ppo_bc", agent_index=agent_index, mdp=mdp, layout_name=layout_name)
@@ -595,8 +612,10 @@ def get_custom_trained_agents() -> list[tuple[str, str]]:
 
         if name in ("ppo_padded_all", "ppo_padded", "padded_all"):
             label = "UC"
-        elif name in ("ppo_new_self", "ppo_new", "ppo_new_sp"):
+        elif name == "ppo_new_self_matched":
             label = "ppo[new]"
+        elif name in ("ppo_new_self", "ppo_new", "ppo_new_sp"):
+            label = "ppo[new] (legacy)"
         elif name in ("ppo_fr_self", "fr_self"):
             label = "ppo[fr,self]"
         elif name in ("ppo_fr_bc", "fr_bc"):

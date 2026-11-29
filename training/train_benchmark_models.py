@@ -1,7 +1,7 @@
 """Multi-Map Benchmark Training Pipeline for Overcooked-AI.
 
-Trains benchmark-aligned agents matching Carroll et al. (NeurIPS 2019) Recurrent LSTM
-architecture with DeepMind k=4 Frame Stacking:
+Trains experimental recurrent agents with k=4 frame stacking.
+For bundled PPO replication, use training.train_agent --profile bundled_sp instead.
 1. ppo_fr_self (PPO Self-Play baseline with LSTM recurrence + Frame Stacking)
 2. ppo_fr_bc (PPO trained alongside Behavior Cloning Human Model with LSTM recurrence + Frame Stacking)
 
@@ -33,7 +33,7 @@ from training.train_agent import train_multi_layout, BENCHMARK_LAYOUTS
 def main() -> None:
     start_total = time.time()
     print("=" * 70)
-    print("BENCHMARK TRAINING PIPELINE: CARROLL ET AL. (2019) LSTM + FRAME STACKING")
+    print("EXPERIMENTAL TRAINING PIPELINE: LSTM + FRAME STACKING")
     print(f"Layouts: {', '.join(BENCHMARK_LAYOUTS)}")
     print("Architecture: RllibLSTMPPOModel (CELL_SIZE=256) + Frame Stacking (104 ch)")
     print("Iterations per layout: 650")

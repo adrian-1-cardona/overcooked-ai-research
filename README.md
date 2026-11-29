@@ -5,7 +5,8 @@ Overcooked-AI is a research framework for studying emergent collective behavior,
 Builds on Carroll et al. (*NeurIPS 2019*). Senior project research by Adrian Cardona under the guidance of Prof. Rodrigo Canaan at California Polytechnic State University, San Luis Obispo. Active development 2026.
 
 ### Key design:
-- **DeepMind Frame Stacking ($k=4$, 104 channels)** — Four-frame observation histories provide temporal velocity and intent context to feed-forward CNNs without the training instability of recurrent LSTMs.
+- **Frame Stacking ($k=4$, 104 channels)** — Four-frame histories add recent state changes. Custom agents can use recurrence; existing frame-stacked checkpoints include an LSTM.
+- **Matched self-play replication** — `ppo[self]` is the bundled pretrained feedforward CNN (the GUI's Pretrained RL entry). `ppo[new]` trains that architecture from scratch using its per-layout settings and budgets. See the [architecture and code map](training/README.md#policy-names-neural-networks-and-code-map).
 - **Human-Aware RL vs. Symmetric Self-Play** — Rigorous benchmark comparing `ppo[fr,self]` against `ppo[fr,bc]` (trained alongside Behavior Cloning human models on real player trajectories).
 - **Interactive Pygame Simulator (`runover.py`)** — Real-time gameplay renderer supporting human-in-the-loop play, live AI watch mode, and dynamic seat swapping (Red Hat Chef 0 vs. Blue Hat Chef 1).
 - **Streamlit Coordination Matrix Dashboard** — Non-square cross-play evaluation matrix, side-by-side performance diffs ($\Delta$), and custom agent row/column filtering.

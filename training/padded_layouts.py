@@ -61,7 +61,15 @@ def get_padded_mdp(layout_name: str) -> OvercookedGridworld:
         )
     if layout_name not in _CACHED_MDPS:
         grid = PADDED_LAYOUT_GRIDS[layout_name]
-        _CACHED_MDPS[layout_name] = OvercookedGridworld.from_grid(grid)
+        # Preserve recipes and cooking rules as well as the terrain geometry.
+        canonical = OvercookedGridworld.from_layout_name(layout_name, old_dynamics=True)
+        _CACHED_MDPS[layout_name] = OvercookedGridworld.from_grid(
+            grid, params_to_overwrite={
+                "start_all_orders": canonical.start_all_orders,
+                "start_bonus_orders": canonical.start_bonus_orders,
+                "rew_shaping_params": canonical.reward_shaping_params, "old_dynamics": True,
+            },
+        )
     return _CACHED_MDPS[layout_name]
 
 

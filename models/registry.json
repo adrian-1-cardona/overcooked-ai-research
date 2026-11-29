@@ -15,7 +15,7 @@
   },
   {
     "id": "ppo_new_self",
-    "name": "ppo[new]",
+    "name": "ppo[new] (legacy)",
     "date_trained": "11/19/2026",
     "time_trained": "03:06",
     "checkpoint_path": "/Users/adriancardina/Desktop/research/models/ppo_new_self",

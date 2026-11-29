@@ -82,11 +82,13 @@ from gui.widgets import (
     UIModalConfirm,
 )
 from gui.agent_manager import (
+    BUNDLED_PPO_LABEL,
     REPO_ROOT,
     AGENT_EVAL_DIR,
     InteractiveHumanAgent,
     create_agent,
     get_available_layouts,
+    is_bundled_ppo_alias,
     is_ppo_supported,
     get_custom_trained_agents,
     evict_trainer_cache,
@@ -114,6 +116,10 @@ RECIPE_INFO: dict[str, dict[str, str]] = {
     "ppo_sp": {
         "title": "PPO-SP (Self-Play) (ppo_sp)",
         "desc": "PPO self-play training",
+    },
+    "ppo_new": {
+        "title": "Match Bundled Self-Play",
+        "desc": "Train ppo[new] with the bundled baseline's settings and training length",
     },
     "ppo_bc": {
         "title": "PPO-BC (Human Model) (ppo_bc)",
@@ -229,7 +235,7 @@ class OvercookedApp:
         self.active_mode = "live"
 
         # Matrix Benchmark State
-        self.matrix_k = 3
+        self.matrix_k = 100
         self.matrix_running = False
         self.matrix_done = False
         self.matrix_progress = 0.0
@@ -326,9 +332,14 @@ class OvercookedApp:
                         name = r.get("name") or r.get("id", "agent")
                         layout = r.get("layout", "")
                         map_tag = " (All Maps)" if layout in ("all_layouts", "all_maps") else ""
-                        if name in ("UC", "Universal Chef", "ppo_padded_all"):
+                        ckpt_name = Path(ckpt).name
+                        if ckpt_name == "ppo_new_self_matched":
+                            label = "ppo[new]"
+                        elif ckpt_name == "ppo_new_self":
+                            label = "ppo[new] (legacy)"
+                        elif name in ("UC", "Universal Chef", "ppo_padded_all"):
                             label = "UC"
-                        elif name in ("ppo[new]", "ppo_new_self"):
+                        elif name == "ppo[new]":
                             label = "ppo[new]"
                         else:
                             is_fr = "fr" in name.lower() or "stack" in name.lower()
@@ -342,7 +353,7 @@ class OvercookedApp:
 
         return [
             ("Human (Keyboard)", "human"),
-            ("PPO (Pretrained RL)", "ppo"),
+            (BUNDLED_PPO_LABEL, "ppo"),
             ("BC (Human Model)", "bc"),
             *custom,
             ("Greedy Chef (Upstream)", "greedy"),
@@ -358,7 +369,7 @@ class OvercookedApp:
             self.dropdown_agent_1.set_options(self.agent_options)
         custom = [opt for opt in self.agent_options if opt[1].startswith("custom:")]
         train_opts = [
-            ("PPO (Pretrained RL)", "ppo"),
+            (BUNDLED_PPO_LABEL, "ppo"),
             ("BC (Human Model)", "bc"),
             *custom,
             ("Greedy Chef", "greedy"),
@@ -639,7 +650,7 @@ class OvercookedApp:
         # Image 4: Setup Widgets
         custom = get_custom_trained_agents()
         train_agent_opts = [
-            ("PPO (Pretrained RL)", "ppo"),
+            (BUNDLED_PPO_LABEL, "ppo"),
             ("BC (Human Model)", "bc"),
             *custom,
             ("Greedy Chef", "greedy"),
@@ -663,6 +674,7 @@ class OvercookedApp:
         recipe_opts = [
             ("PPO (Standard)", "ppo"),
             ("PPO-SP (Self-Play)", "ppo_sp"),
+            ("Match Bundled Self-Play", "ppo_new"),
             ("PPO-BC (Human Model)", "ppo_bc"),
             ("Greedy Specialist", "greedy"),
             ("PPO 50/50 Mix (SP + Greedy)", "ppo_50_50"),
@@ -794,17 +806,28 @@ class OvercookedApp:
             font_size=12,
         )
 
+    def _training_iteration_budget(self, new_layout: str) -> int:
+        total_it = 5 * self.train_iters if new_layout in ("all", "all_layouts", "all_maps") else self.train_iters
+        if self.train_recipe == "ppo_new":
+            from training.bundled_self_play import load_bundled_parameters, LAYOUT_ASSETS
+            layouts = list(LAYOUT_ASSETS) if new_layout in ("all", "all_layouts", "all_maps") else [new_layout]
+            total_it = sum(load_bundled_parameters(l)[0]["num_training_iters"] for l in layouts)
+        return total_it
+
     def _on_train_layout_changed(self, new_layout: str) -> None:
         self.train_layout = new_layout
         if new_layout != "all_layouts" and new_layout in self.available_layouts:
             self._load_environment(new_layout)
-        total_it = 5 * self.train_iters if new_layout in ("all", "all_layouts", "all_maps") else self.train_iters
-        self.train_progress_total = total_it
+        self.train_progress_total = self._training_iteration_budget(new_layout)
 
 
     def _on_recipe_changed(self, new_recipe: str) -> None:
         self.train_recipe = new_recipe
-        if new_recipe in ("ppo", "ppo_sp"):
+        if new_recipe in ("ppo", "ppo_sp", "ppo_new"):
+            if new_recipe == "ppo_new":
+                self.train_agent_name = "ppo[new]"
+                self.input_agent_name.text = self.train_agent_name
+                self.train_progress_total = self._training_iteration_budget(self.train_layout)
             self.train_agent_1 = "ppo"
             self.dropdown_train_agent_1.selected_value = "ppo"
             self.train_agent_1_pct = 100
@@ -871,7 +894,7 @@ class OvercookedApp:
         s2 = self.train_agent_2_pct
 
         if a1 == "ppo" and a2 == "ppo":
-            matched = "ppo" if self.train_recipe == "ppo" else "ppo_sp"
+            matched = self.train_recipe if self.train_recipe in ("ppo", "ppo_new") else "ppo_sp"
         elif a1 == "ppo" and a2 == "bc" and s1 == 50 and s2 == 50:
             matched = "ppo_bc"
         elif (a1 == "ppo" and a2 == "greedy" and s1 == 0 and s2 == 100) or (a1 == "greedy" and a2 == "ppo" and s1 == 100 and s2 == 0):
@@ -895,7 +918,7 @@ class OvercookedApp:
         partner_type = "greedy"
         partner_prob = 0.5
 
-        if recipe in ("ppo", "ppo_sp"):
+        if recipe in ("ppo", "ppo_sp", "ppo_new"):
             partner_type = "ppo"
             partner_prob = 0.0
         elif recipe in ("ppo_bc", "bc"):
@@ -930,6 +953,8 @@ class OvercookedApp:
                 partner_prob = round(s2 / max(1, s1 + s2), 2)
 
         out_dir = REPO_ROOT / "models" / agent_name
+        if recipe == "ppo_new" and agent_name == "ppo[new]":
+            out_dir = REPO_ROOT / "models/ppo_new_self_matched"
         venv_python = AGENT_EVAL_DIR / ".venv" / "bin" / "python"
         python_bin = str(venv_python) if venv_python.is_file() else sys.executable
         iters_per_layout = getattr(self, "train_iters", 650)
@@ -942,9 +967,13 @@ class OvercookedApp:
             "--partner-type", partner_type,
             "--partner-prob", str(partner_prob),
             "--layout", target_layout,
-            "--iters", str(iters_per_layout),
+            *(["--iters", str(iters_per_layout)] if recipe != "ppo_new" else []),
             "--out-dir", str(out_dir),
         ]
+        if recipe == "ppo_new":
+            # Preserve all sampling settings with a worker count that fits this machine.
+            workers = next(n for n in (6, 5, 3, 2, 1) if n <= max(1, (os.cpu_count() or 2) - 1))
+            cmd.extend(["--num-workers", str(workers)])
         status_file = REPO_ROOT / "results" / "training_status.json"
         if status_file.is_file():
             try:
@@ -979,10 +1008,7 @@ class OvercookedApp:
         self.btn_pause_training.hover_color = COLOR_PAUSE_HOVER
         self.train_view = "active"
         self.train_progress_cur = 0
-        if target_layout in ("all", "all_layouts", "all_maps"):
-            total_it = 5 * iters_per_layout
-        else:
-            total_it = iters_per_layout
+        total_it = self._training_iteration_budget(target_layout)
         self.train_progress_total = total_it
         initial_eta = total_it * 2  # Baseline estimate (~2s per iteration with 4 rollout workers)
         self.train_eta_seconds = initial_eta
@@ -1109,7 +1135,9 @@ class OvercookedApp:
 
                         name_from_data = data.get("agent_name")
                         if not name_from_data:
-                            if self.train_recipe in ("ppo", "ppo_sp"):
+                            if self.train_recipe == "ppo_new":
+                                name_from_data = "ppo[new]"
+                            elif self.train_recipe in ("ppo", "ppo_sp"):
                                 name_from_data = "ppo[fr,self]"
                             elif self.train_recipe in ("ppo_bc", "bc"):
                                 name_from_data = "ppo[fr,bc]"
@@ -1140,7 +1168,13 @@ class OvercookedApp:
                     elif st == "completed" and self.train_view == "active":
                         self.train_eta_seconds = 0
                         self.train_eta_str = "0s"
-                        model_dir = REPO_ROOT / "models" / self.train_last_trained_name
+                        ckpt_dir_from_data = data.get("checkpoint_dir")
+                        if ckpt_dir_from_data and Path(ckpt_dir_from_data).exists():
+                            model_dir = Path(ckpt_dir_from_data)
+                        elif self.train_recipe == "ppo_new" and self.train_last_trained_name == "ppo[new]":
+                            model_dir = REPO_ROOT / "models/ppo_new_self_matched"
+                        else:
+                            model_dir = REPO_ROOT / "models" / self.train_last_trained_name
                         registered_layout = data.get("layout", getattr(self, "train_layout", "all_layouts"))
                         AgentDatabase.add_agent(
                             name=self.train_last_trained_name,
@@ -1200,11 +1234,17 @@ class OvercookedApp:
         self.active_mode = "live"
         self.switchbar.selected_value = "live"
         target = self.train_last_trained_name.lower()
-        for label, val in self.agent_options:
-            if target in label.lower() or val.endswith(target):
-                self.selected_agent_0_type = val
-                self.dropdown_agent_0.selected_value = val
-                break
+        exact = next(
+            (val for label, val in self.agent_options if label.lower() == target or Path(val.split("custom:", 1)[-1]).name.lower() == target),
+            None,
+        )
+        selected = exact or next(
+            (val for label, val in self.agent_options if target in label.lower() or val.endswith(target)),
+            None,
+        )
+        if selected is not None:
+            self.selected_agent_0_type = selected
+            self.dropdown_agent_0.selected_value = selected
         self.selected_agent_1_type = "greedy"
         self.dropdown_agent_1.selected_value = "greedy"
         self.reset_simulation()
@@ -1215,8 +1255,9 @@ class OvercookedApp:
         self.active_mode = "matrix"
         self.switchbar.selected_value = "matrix"
         target = self.train_last_trained_name.lower()
+        label_map = {aid: label.lower() for aid, label in self._get_matrix_agent_options()}
         for k in self.matrix_agents:
-            if target in k.lower():
+            if target in k.lower() or label_map.get(k, "") == target:
                 self.matrix_agents[k] = True
                 if hasattr(self, "matrix_agent_checkboxes") and k in self.matrix_agent_checkboxes:
                     self.matrix_agent_checkboxes[k].checked = True
@@ -1238,7 +1279,7 @@ class OvercookedApp:
         warns = []
         for idx, agent_t in enumerate((self.selected_agent_0_type, self.selected_agent_1_type)):
             agent_lower = agent_t.lower().strip()
-            if agent_lower in ("ppo", "ppo (self-play)", "ppo_sp"):
+            if is_bundled_ppo_alias(agent_lower):
                 if not is_ppo_supported(self.current_layout):
                     warns.append(f"Note: PPO is not bundled for '{self.current_layout}'. Will use Greedy.")
             elif agent_lower in ("bc", "bc agent", "human model", "human_model", "behavior cloning"):
@@ -1474,7 +1515,7 @@ class OvercookedApp:
         self.matrix_levels[key] = val
 
     def _inc_k(self) -> None:
-        self.matrix_k = min(20, self.matrix_k + 1)
+        self.matrix_k = min(1000, self.matrix_k + 1)
 
     def _dec_k(self) -> None:
         self.matrix_k = max(1, self.matrix_k - 1)
@@ -1545,7 +1586,9 @@ class OvercookedApp:
                             pass
                 proc.stdout.close()
 
-            proc.wait()
+            result = proc.wait()
+            if result:
+                raise RuntimeError(f"Benchmark failed (exit {result}); check the training/evaluation output.")
             self.matrix_running = False
             self.matrix_done = True
             self.matrix_progress = 1.0
@@ -2388,9 +2431,10 @@ class OvercookedApp:
             self.window.blit(f_lbl.render(s2_lbl, True, TEXT_MUTED), (sb_x, 364))
             self.slider_agent_2.draw(self.window)
 
-            # Name Agent (iterations locked to 650 per Berkeley paper standard)
+            # Custom experiment length; bundled replication uses per-layout budgets.
             self.window.blit(f_sec.render("name agent:", True, TEXT_PRIMARY), (sb_x, 432))
-            fixed_iter_lbl = f_lbl.render("[650 iters - Berkeley Standard]", True, TEXT_MUTED)
+            iteration_text = "[Bundled training length per map]" if self.train_recipe == "ppo_new" else f"[{self.train_iters} training iterations]"
+            fixed_iter_lbl = f_lbl.render(iteration_text, True, TEXT_MUTED)
             self.window.blit(fixed_iter_lbl, (sb_x + sb_w - fixed_iter_lbl.get_width(), 432))
             self.input_agent_name.draw(self.window)
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
-import random
 from pathlib import Path
 import statistics
 
@@ -16,6 +15,7 @@ from overcooked_ai_py.mdp.actions import Action, Direction
 from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
 from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
 from training.checkpoint_policy import load_checkpoint_policy, agent_from_policy
+from evaluation.policy_setup import seed_episode
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "results/frame_stacking/evaluation"
@@ -39,9 +39,9 @@ PAIRINGS = [
 
 
 def episode(names, policies, seed, horizon=400):
-    random.seed(seed)
-    np.random.seed(seed)
-    env = OvercookedEnv.from_mdp(OvercookedGridworld.from_layout_name("cramped_room"), horizon=horizon)
+    env = OvercookedEnv.from_mdp(
+        OvercookedGridworld.from_layout_name("cramped_room", old_dynamics=True), horizon=horizon,
+    )
     agents = []
     for seat, name in enumerate(names):
         if name == "greedy":
@@ -51,6 +51,7 @@ def episode(names, policies, seed, horizon=400):
         else:
             agent = agent_from_policy(policies[name], seat, env)
         agents.append(agent)
+    seed_episode(seed)
     score = wall_blocks = partner_blocks = joint_idle_steps = idle_streak = 0
     valid_tiles = set(env.mdp.get_valid_player_positions())
     for _ in range(horizon):
@@ -130,7 +131,7 @@ def evaluate(checkpoints=CHECKPOINTS, pairings=PAIRINGS, seeds=range(20), output
             "mean_score_difference": float(differences.mean()),
             "paired_seed_bootstrap_95pct": np.quantile(boot, [.025, .975]).tolist(),
         }
-    report = {"layout": "cramped_room", "horizon": 400, "seeds": list(seeds),
+    report = {"layout": "cramped_room", "horizon": 400, "seeds": list(seeds), "old_dynamics": True,
               "checkpoints": {k: str(v.relative_to(ROOT)) for k, v in checkpoints.items()},
               "evaluation_script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               "policy_details": {name: {

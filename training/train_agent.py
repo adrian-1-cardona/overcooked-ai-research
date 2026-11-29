@@ -18,9 +18,9 @@ Academic Papers & Citations:
 - Carroll et al. (NeurIPS 2019):
   "On the Utility of Learning about Humans for Human-AI Coordination"
   https://arxiv.org/abs/1910.05789
-  Established the Overcooked-AI benchmark, the 5 canonical layouts, the standard
-  600-650 training iteration benchmark (~2.6M timesteps), and demonstrated that pure
-  self-play agents fail when paired with alternative partners.
+  Established the Overcooked-AI benchmark and its five canonical layouts.
+  Bundled RLlib checkpoints have their own later, layout-specific configurations;
+  these are distinct from the paper's original Baselines experiments.
 - Schulman et al. (2017):
   "Proximal Policy Optimization Algorithms"
   https://arxiv.org/abs/1707.06347
@@ -71,12 +71,45 @@ from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
 
 from training.env_wrapper import OvercookedPartnerMultiAgent
 from training.greedy_policy import GreedyRllibPolicy
+from training.bundled_self_play import (
+    bundled_run, resolve_profile, verify_run_directory, write_run_config,
+    resolve_run_settings,
+)
+from human_aware_rl.rllib.rllib import TrainingCallbacks, gen_trainer_from_params
 
 STATUS_FILE = REPO_ROOT / "results" / "training_status.json"
 
 
+def _to_json_scalar(value: Any) -> Any:
+    return value.item() if hasattr(value, "item") else value
+
+
+def save_training_checkpoint(trainer, save_path):
+    checkpoint = Path(trainer.save(str(save_path)))
+    # Ray 2.0's legacy checkpoint saves worker/policy state but omits algorithm
+    # counters. Persist them at every checkpoint, including intermediate saves.
+    counters = {k: _to_json_scalar(v) for k, v in trainer._counters.items()}
+    (checkpoint / "training_state.json").write_text(json.dumps({
+        "iteration": int(trainer.iteration), "counters": counters,
+    }, indent=2) + "\n")
+    return checkpoint
+
+
+def restore_training_checkpoint(trainer, checkpoint):
+    state_file = checkpoint / "training_state.json"
+    if not state_file.exists():
+        raise ValueError(f"Missing sampling counters in {checkpoint}; cannot safely resume this checkpoint")
+    state = json.loads(state_file.read_text())
+    trainer.restore(str(checkpoint))
+    if int(trainer.iteration) != int(state["iteration"]):
+        raise ValueError("Checkpoint iteration and saved sampling counters disagree")
+    trainer._counters.clear()
+    trainer._counters.update(state["counters"])
+
+
 def update_status(data: dict[str, Any], out_dir: str | Path) -> None:
     """Keep a run's status alongside its outputs and update the GUI's latest status."""
+    data.setdefault("reward_metric", "sparse_reward_mean")
     for status_file in (Path(out_dir) / "training_status.json", STATUS_FILE):
         tmp = status_file.with_suffix(f".{os.getpid()}.tmp")
         try:
@@ -98,7 +131,7 @@ def resolve_recipe_partner(
         return ("greedy" if partner_type is None else partner_type, 0.5 if partner_prob is None else partner_prob)
     if recipe in ("ppo_bc", "bc"):
         return ("bc" if partner_type is None else partner_type, 0.5 if partner_prob is None else partner_prob)
-    if recipe in ("ppo", "ppo_sp"):
+    if recipe in ("ppo", "ppo_sp", "ppo_new"):
         return ("ppo" if partner_type is None else partner_type, 0.0 if partner_prob is None else partner_prob)
     return (partner_type or "ppo", 0.5 if partner_prob is None else partner_prob)
 
@@ -108,23 +141,48 @@ def build_trainer(
     layout_name: str = "cramped_room",
     partner_type: str | None = None,
     partner_prob: float | None = None,
-    num_workers: int = 6,
-    lr: float = 2.5e-4,
+    num_workers: int | None = None,
+    lr: float | None = None,
     train_batch_size: int | None = None,
-    sgd_minibatch_size: int = 4000,
-    seed: int = 0,
+    sgd_minibatch_size: int | None = None,
+    seed: int | None = None,
     out_dir: str | Path | None = None,
-    use_lstm: bool = True,
-    frame_stack: int = 4,
+    use_lstm: bool | None = None,
+    frame_stack: int | None = None,
+    profile: str = "auto",
+    reward_shaping_horizon: int = 5_000_000,
 ) -> tuple[PPOTrainer, dict[str, Any]]:
     """Build and configure the PPOTrainer with the requested partner recipe."""
+    partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
+    profile = resolve_profile(profile, recipe, partner_type, partner_prob, frame_stack)
+    save_path = Path(out_dir) if out_dir else REPO_ROOT / "models" / f"{recipe}_{layout_name}"
+    if profile == "bundled_sp":
+        params, manifest, budget = bundled_run(
+            layout_name, num_workers=num_workers, seed=seed, use_lstm=use_lstm,
+            frame_stack=frame_stack, train_batch_size=train_batch_size,
+            sgd_minibatch_size=sgd_minibatch_size, lr=lr,
+        )
+        params["results_dir"] = str(save_path.resolve() / "logs")
+        params["verbose"] = False
+        params["training_params"].update(disable_env_checking=True, framework="tf")
+        trainer = gen_trainer_from_params(params)
+        return trainer, {"save_path": save_path, "recipe": recipe, "layout_name": layout_name,
+                         "partner_prob": 0.0, "config": trainer.config,
+                         "run_config": manifest, "training_budget": budget}
+
+    num_workers = 4 if num_workers is None else num_workers
+    lr = 2.5e-4 if lr is None else lr
+    seed = 0 if seed is None else seed
+    use_lstm = True if use_lstm is None else use_lstm
+    frame_stack = 4 if frame_stack is None else frame_stack
+    sgd_minibatch_size = 4000 if sgd_minibatch_size is None else sgd_minibatch_size
     if not ray.is_initialized():
         ray.init(ignore_reinit_error=True, include_dashboard=False, log_to_driver=False)
 
     if partner_prob is None or partner_type is None:
         partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
 
-    # Register custom PPO model (Carroll et al. NeurIPS 2019 exact LSTM recurrent architecture)
+    # Recurrence is an optional experiment, not the paper's feedforward baseline.
     custom_model_cls = RllibLSTMPPOModel if use_lstm else RllibPPOModel
     ModelCatalog.register_custom_model("MyPPOModel", custom_model_cls)
     ModelCatalog.register_custom_model("MyLSTMPPOModel", RllibLSTMPPOModel)
@@ -155,13 +213,14 @@ def build_trainer(
                 partner_type=ptype,
                 partner_prob=prob,
                 frame_stack=k,
+                reward_shaping_horizon=reward_shaping_horizon,
             )
-        mdp = OvercookedGridworld.from_layout_name(layout)
+        mdp = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
         base_env = OvercookedEnv.from_mdp(mdp, horizon=cfg.get("horizon", 400))
         return OvercookedPartnerMultiAgent(
             base_env=base_env,
             reward_shaping_factor=1.0,
-            reward_shaping_horizon=5000000,
+            reward_shaping_horizon=reward_shaping_horizon,
             use_phi=False,
             partner_type=ptype,
             partner_prob=prob,
@@ -266,6 +325,7 @@ def build_trainer(
         "env_config": env_config,
         "multiagent": multiagent_config,
         "disable_env_checking": True,
+        "callbacks": TrainingCallbacks,
         "num_workers": num_workers,
         "num_gpus": 0,
         "train_batch_size": train_batch_size,
@@ -279,12 +339,12 @@ def build_trainer(
         "vf_loss_coeff": 1e-4,
         "kl_coeff": 0.2,
         "grad_clip": 0.1,
+        "entropy_coeff": 0.1,
         "seed": seed,
         "framework": "tf",
         "eager_tracing": False,
     }
 
-    save_path = Path(out_dir) if out_dir else REPO_ROOT / "models" / f"{recipe}_{layout_name}"
     log_dir = save_path.resolve() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -315,16 +375,18 @@ import subprocess
 def compute_multi_layout_progress(
     parent_dir: Path,
     layouts: list[str],
-    num_iters: int,
+    num_iters: int | dict[str, int],
     current_layout: str,
     current_iter: int,
 ) -> tuple[int, int, float]:
     """Compute true total completed iterations across all layouts in parent_dir.
     Returns (overall_current_iters, overall_total_iters, overall_percent).
     """
-    total_iters = len(layouts) * num_iters
+    budgets = num_iters if isinstance(num_iters, dict) else dict.fromkeys(layouts, num_iters)
+    total_iters = sum(budgets.values())
     completed_iters = 0
     for l in layouts:
+        layout_budget = budgets[l]
         if l == current_layout:
             completed_iters += current_iter
             continue
@@ -333,7 +395,7 @@ def compute_multi_layout_progress(
             try:
                 with open(l_status, "r", encoding="utf-8") as f:
                     st = json.load(f)
-                    completed_iters += min(num_iters, st.get("layout_iter", st.get("current_iter", 0)))
+                    completed_iters += min(layout_budget, st.get("layout_iter", st.get("current_iter", 0)))
                 continue
             except Exception:
                 pass
@@ -341,8 +403,8 @@ def compute_multi_layout_progress(
         if meta.is_file():
             try:
                 with open(meta, "r", encoding="utf-8") as f:
-                    if json.load(f).get("current_iter", 0) >= num_iters:
-                        completed_iters += num_iters
+                    if json.load(f).get("current_iter", 0) >= layout_budget:
+                        completed_iters += layout_budget
                         continue
             except Exception:
                 pass
@@ -350,7 +412,7 @@ def compute_multi_layout_progress(
         if ckpts:
             try:
                 c_num = int(ckpts[-1].name.split("_")[-1])
-                completed_iters += min(num_iters, c_num)
+                completed_iters += min(layout_budget, c_num)
             except Exception:
                 pass
     pct = round((completed_iters / max(1, total_iters)) * 100.0, 1)
@@ -362,21 +424,37 @@ def train_single_layout(
     layout_name: str = "cramped_room",
     partner_type: str | None = None,
     partner_prob: float | None = None,
-    num_iters: int = 650,
-    num_workers: int = 6,
+    num_iters: int | None = None,
+    num_workers: int | None = None,
     out_dir: str | Path | None = None,
     dry_run: bool = False,
     layout_index: int | None = None,
     total_layouts: int | None = None,
     multi_layout_parent: str | Path | None = None,
     shutdown_at_end: bool = True,
-    use_lstm: bool = True,
+    use_lstm: bool | None = None,
     train_batch_size: int | None = None,
-    sgd_minibatch_size: int = 4000,
-    frame_stack: int = 4,
+    sgd_minibatch_size: int | None = None,
+    frame_stack: int | None = None,
+    profile: str = "auto",
+    seed: int | None = None,
 ) -> Path:
     """Execute training run for a single layout."""
     partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
+    settings, manifest, budget = resolve_run_settings(
+        recipe, layout_name, partner_type, partner_prob, profile=profile,
+        num_iters=num_iters, num_workers=num_workers, seed=seed, use_lstm=use_lstm,
+        frame_stack=frame_stack, train_batch_size=train_batch_size,
+        sgd_minibatch_size=sgd_minibatch_size,
+    )
+    num_iters = settings["num_iters"]
+    num_workers = settings["num_workers"]
+    use_lstm = settings["use_lstm"]
+    frame_stack = settings["frame_stack"]
+    seed = settings["seed"]
+    profile = settings["profile"]
+    train_batch_size = settings["train_batch_size"]
+    sgd_minibatch_size = settings["sgd_minibatch_size"]
     print("=" * 60)
     print(f"STARTING TRAINING PIPELINE: {recipe.upper()}")
     print(f"  Layout: {layout_name}")
@@ -385,6 +463,9 @@ def train_single_layout(
     print(f"  Frame Stack: {frame_stack} ({'Vanilla k=1' if frame_stack == 1 else f'Stacked k={frame_stack}'})")
     print(f"  Iterations: {num_iters}")
     print(f"  Workers: {num_workers}")
+    print(f"  Profile: {profile} | Target environment steps: {budget['environment_steps']:,}")
+    if profile == "bundled_sp" and not budget["matches_bundled_budget"]:
+        print("  Explicit iteration override: this run does not use the full bundled training budget.")
     if layout_index and total_layouts:
         print(f"  Multi-Layout Mode: Step {layout_index}/{total_layouts}")
     print("=" * 60)
@@ -393,8 +474,8 @@ def train_single_layout(
         save_path = Path(out_dir)
     else:
         prefix = f"{recipe}"
-        if frame_stack == 1 and recipe in ("ppo", "ppo_sp"):
-            prefix = "ppo_new_self"
+        if frame_stack == 1 and recipe in ("ppo", "ppo_sp", "ppo_new"):
+            prefix = "ppo_new_self_matched" if profile == "bundled_sp" else "ppo_new_self"
         elif frame_stack > 1 and recipe in ("ppo", "ppo_sp"):
             prefix = "ppo_fr_self"
         if layout_name in ("all_layouts_padded", "all_padded", "padded_all"):
@@ -402,14 +483,18 @@ def train_single_layout(
         else:
             save_path = REPO_ROOT / "models" / f"{prefix}_{layout_name}"
     save_path.mkdir(parents=True, exist_ok=True)
+    verify_run_directory(save_path, manifest)
+    write_run_config(save_path, manifest, budget)
     status_dir = Path(multi_layout_parent) if multi_layout_parent else save_path
 
     is_multi = layout_index is not None and total_layouts is not None
-    overall_total_iters = (total_layouts * num_iters) if is_multi else num_iters
+    pipeline_file = status_dir / "layout_budgets.json"
+    layout_budgets = json.loads(pipeline_file.read_text()) if is_multi and pipeline_file.exists() else dict.fromkeys(BENCHMARK_LAYOUTS, num_iters)
+    overall_total_iters = sum(layout_budgets.values()) if is_multi else num_iters
     initial_eta = overall_total_iters * 2
 
     status_layout = "all_layouts" if is_multi else layout_name
-    curr_overall = ((layout_index - 1) * num_iters) if is_multi else 0
+    curr_overall = sum(layout_budgets[l] for l in BENCHMARK_LAYOUTS[:layout_index - 1]) if is_multi else 0
 
     update_status({
         "status": "initializing",
@@ -434,8 +519,16 @@ def train_single_layout(
             out_dir=save_path,
             use_lstm=use_lstm,
             frame_stack=frame_stack,
+            profile=profile,
+            seed=seed,
+            train_batch_size=train_batch_size,
+            sgd_minibatch_size=sgd_minibatch_size,
+            reward_shaping_horizon=manifest.get("reward_shaping_horizon", 5_000_000),
         )
         print(f"[Dry Run] Trainer for {layout_name} passed!")
+        trainer.stop()
+        if shutdown_at_end and ray.is_initialized():
+            ray.shutdown()
         update_status({
             "status": "ready",
             "recipe": recipe,
@@ -461,13 +554,15 @@ def train_single_layout(
     existing_ckpts = sorted(p for p in save_path.glob("checkpoint_*") if p.is_dir())
     if existing_ckpts:
         latest_ckpt_dir = existing_ckpts[-1]
-        try:
-            ckpt_num = int(latest_ckpt_dir.name.split("_")[-1])
-            if ckpt_num >= num_iters:
-                print(f"[Skip] {layout_name} already completed with {ckpt_num}/{num_iters} iterations (Reward: {reward_mean:.2f}).")
-                return save_path
-        except Exception:
-            pass
+        ckpt_num = int(latest_ckpt_dir.name.split("_")[-1])
+        if ckpt_num > num_iters:
+            raise ValueError("Existing run exceeds the requested training budget. Choose a fresh --out-dir.")
+        if ckpt_num == num_iters:
+            completed = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+            if completed.get("environment_steps") != budget["environment_steps"]:
+                raise ValueError("Final checkpoint has no matching completion record; refusing to label it complete.")
+            print(f"[Skip] {layout_name} completed: {ckpt_num} iterations, {budget['environment_steps']:,} steps.")
+            return save_path
 
     trainer, meta = build_trainer(
         recipe=recipe,
@@ -480,385 +575,271 @@ def train_single_layout(
         train_batch_size=train_batch_size,
         sgd_minibatch_size=sgd_minibatch_size,
         frame_stack=frame_stack,
+        profile=profile,
+        seed=seed,
+        reward_shaping_horizon=manifest.get("reward_shaping_horizon", 5_000_000),
     )
 
-    start_iter = 1
-    if existing_ckpts:
-        latest_ckpt_dir = existing_ckpts[-1]
-        try:
+    try:
+        start_iter = 1
+        if existing_ckpts:
+            latest_ckpt_dir = existing_ckpts[-1]
             ckpt_num = int(latest_ckpt_dir.name.split("_")[-1])
             ckpt_file = latest_ckpt_dir / f"checkpoint-{ckpt_num}"
-            if ckpt_file.is_file():
-                trainer.restore(str(latest_ckpt_dir))
-                start_iter = ckpt_num + 1
-                print(f"[Resume] Restored {layout_name} from {latest_ckpt_dir.name} (resuming at iteration {start_iter}/{num_iters})")
-        except Exception as e:
-            print(f"[Resume] Notice: could not restore from {latest_ckpt_dir}: {e}")
+            if not ckpt_file.is_file():
+                raise FileNotFoundError(ckpt_file)
+            restore_training_checkpoint(trainer, latest_ckpt_dir)
+            start_iter = ckpt_num + 1
+            print(f"[Resume] Restored {layout_name} from {latest_ckpt_dir.name} (resuming at iteration {start_iter}/{num_iters})")
 
-    start_time = time.time()
-    iter_durations: list[float] = []
+        # Restore annealing before collecting another rollout; environment state is
+        # rebuilt by RLlib rather than saved with the policy checkpoint.
+        sampled_steps = trainer._counters.get("num_env_steps_sampled", 0)
+        TrainingCallbacks().on_train_result(trainer, {"timesteps_total": sampled_steps})
 
-    for iteration in range(start_iter, num_iters + 1):
-        iter_start = time.time()
-        res = trainer.train()
-        reward_mean = res.get("episode_reward_mean", 0.0) or 0.0
-        iter_time = time.time() - iter_start
-        iter_durations.append(iter_time)
+        start_time = time.time()
+        iter_durations: list[float] = []
 
-        window = iter_durations[-5:] if len(iter_durations) >= 5 else iter_durations
-        avg_iter_time = sum(window) / len(window)
+        for iteration in range(start_iter, num_iters + 1):
+            iter_start = time.time()
+            res = trainer.train()
+            reward_mean = res["custom_metrics"]["sparse_reward_mean"]
+            shaped_reward_mean = res["custom_metrics"]["shaped_reward_mean"]
+            iter_time = time.time() - iter_start
+            iter_durations.append(iter_time)
 
-        if is_multi:
-            parent_p = Path(multi_layout_parent) if multi_layout_parent else save_path.parent
-            overall_current_iter, overall_total_iters, pct = compute_multi_layout_progress(
-                parent_dir=parent_p,
-                layouts=BENCHMARK_LAYOUTS,
-                num_iters=num_iters,
-                current_layout=layout_name,
-                current_iter=iteration,
-            )
-            overall_remaining_iters = overall_total_iters - overall_current_iter
-            layout_remaining_iters = num_iters - iteration
-            layout_eta_seconds = max(0, int(layout_remaining_iters * avg_iter_time))
-            # With concurrent layouts, pipeline completes faster
-            eta_seconds = max(0, int((overall_remaining_iters / 2.0) * avg_iter_time))
+            window = iter_durations[-5:] if len(iter_durations) >= 5 else iter_durations
+            avg_iter_time = sum(window) / len(window)
 
-            print(
-                f"[{layout_name} {iteration:03d}/{num_iters:03d}] "
-                f"Overall: {overall_current_iter:03d}/{overall_total_iters:03d} ({pct}%) | "
-                f"Reward: {reward_mean:.2f} | Layout ETA: {layout_eta_seconds}s | Total ETA: {eta_seconds}s ({avg_iter_time:.1f}s/iter)",
-                flush=True,
-            )
+            if is_multi:
+                parent_p = Path(multi_layout_parent) if multi_layout_parent else save_path.parent
+                overall_current_iter, overall_total_iters, pct = compute_multi_layout_progress(
+                    parent_dir=parent_p,
+                    layouts=BENCHMARK_LAYOUTS,
+                    num_iters=layout_budgets,
+                    current_layout=layout_name,
+                    current_iter=iteration,
+                )
+                overall_remaining_iters = overall_total_iters - overall_current_iter
+                layout_remaining_iters = num_iters - iteration
+                layout_eta_seconds = max(0, int(layout_remaining_iters * avg_iter_time))
+                # With concurrent layouts, pipeline completes faster
+                eta_seconds = max(0, int(overall_remaining_iters * avg_iter_time))
 
-            update_status({
-                "status": "training",
-                "recipe": recipe,
-                "layout": "all_layouts",
-                "current_layout": layout_name,
-                "layout_index": layout_index,
-                "total_layouts": total_layouts,
-                "current_iter": overall_current_iter,
-                "total_iters": overall_total_iters,
-                "layout_iter": iteration,
-                "layout_total_iters": num_iters,
-                "reward_mean": round(float(reward_mean), 2),
-                "percent": pct,
-                "eta_seconds": eta_seconds,
-                "layout_eta_seconds": layout_eta_seconds,
-            }, status_dir)
-        else:
-            remaining_iters = num_iters - iteration
-            eta_seconds = max(0, int(remaining_iters * avg_iter_time))
-            pct = round((iteration / num_iters) * 100.0, 1)
+                print(
+                    f"[{layout_name} {iteration:03d}/{num_iters:03d}] "
+                    f"Overall: {overall_current_iter:03d}/{overall_total_iters:03d} ({pct}%) | "
+                    f"Reward: {reward_mean:.2f} | Layout ETA: {layout_eta_seconds}s | Total ETA: {eta_seconds}s ({avg_iter_time:.1f}s/iter)",
+                    flush=True,
+                )
 
-            print(f"[{iteration:03d}/{num_iters:03d}] {pct}% | Reward: {reward_mean:.2f} | ETA: {eta_seconds}s ({avg_iter_time:.1f}s/iter)")
+                update_status({
+                    "status": "training",
+                    "recipe": recipe,
+                    "layout": "all_layouts",
+                    "current_layout": layout_name,
+                    "layout_index": layout_index,
+                    "total_layouts": total_layouts,
+                    "current_iter": overall_current_iter,
+                    "total_iters": overall_total_iters,
+                    "layout_iter": iteration,
+                    "layout_total_iters": num_iters,
+                    "reward_mean": round(float(reward_mean), 2),
+                    "percent": pct,
+                    "eta_seconds": eta_seconds,
+                    "layout_eta_seconds": layout_eta_seconds,
+                }, status_dir)
+            else:
+                remaining_iters = num_iters - iteration
+                eta_seconds = max(0, int(remaining_iters * avg_iter_time))
+                pct = round((iteration / num_iters) * 100.0, 1)
 
-            update_status({
-                "status": "training",
-                "recipe": recipe,
-                "layout": layout_name,
-                "current_iter": iteration,
-                "total_iters": num_iters,
-                "reward_mean": round(float(reward_mean), 2),
-                "percent": pct,
-                "eta_seconds": eta_seconds,
-            }, status_dir)
+                print(f"[{iteration:03d}/{num_iters:03d}] {pct}% | Reward: {reward_mean:.2f} | ETA: {eta_seconds}s ({avg_iter_time:.1f}s/iter)")
 
-        if iteration % 50 == 0 and iteration < num_iters:
-            checkpoint_dir = trainer.save(str(save_path))
-            print(f"Checkpoint saved to: {checkpoint_dir}")
+                update_status({
+                    "status": "training",
+                    "recipe": recipe,
+                    "layout": layout_name,
+                    "current_iter": iteration,
+                    "total_iters": num_iters,
+                    "reward_mean": round(float(reward_mean), 2),
+                    "percent": pct,
+                    "eta_seconds": eta_seconds,
+                }, status_dir)
 
-    # Save final checkpoint for this layout
-    checkpoint_dir = trainer.save(str(save_path))
-    print(f"\nLayout {layout_name} training complete! Checkpoint saved to: {checkpoint_dir}")
+            if iteration % 50 == 0 and iteration < num_iters:
+                checkpoint_dir = save_training_checkpoint(trainer, save_path)
+                print(f"Checkpoint saved to: {checkpoint_dir}")
 
-    meta = {
-        "recipe": recipe,
-        "layout_name": layout_name,
-        "partner_type": partner_type,
-        "partner_prob": partner_prob,
-        "use_lstm": use_lstm,
-        "frame_stack": frame_stack,
-        "current_iter": num_iters,
-        "total_iters": num_iters,
-        "reward_mean": round(float(reward_mean), 2),
-        "checkpoint_dir": str(checkpoint_dir),
-    }
-    with open(save_path / "metadata.json", "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=2)
+        if int(res["num_env_steps_sampled"]) != budget["environment_steps"]:
+            raise RuntimeError("Sampled environment steps differ from the requested training budget")
 
-    if not is_multi:
-        update_status({
-            "status": "completed",
+        # Save final checkpoint for this layout
+        checkpoint_dir = save_training_checkpoint(trainer, save_path)
+        print(f"\nLayout {layout_name} training complete! Checkpoint saved to: {checkpoint_dir}")
+
+        meta = {
             "recipe": recipe,
-            "layout": layout_name,
+            "layout_name": layout_name,
+            "partner_type": partner_type,
+            "partner_prob": partner_prob,
+            "use_lstm": use_lstm,
+            "frame_stack": frame_stack,
             "current_iter": num_iters,
             "total_iters": num_iters,
             "reward_mean": round(float(reward_mean), 2),
-            "percent": 100.0,
-            "eta_seconds": 0,
+            "reward_metric": "sparse_reward_mean",
+            "shaped_reward_mean": float(shaped_reward_mean),
+            "environment_steps": int(res["num_env_steps_sampled"]),
+            "training_budget": budget,
+            "profile": profile,
             "checkpoint_dir": str(checkpoint_dir),
-        }, status_dir)
-        try:
-            from gui.agent_database import AgentDatabase
-            agent_1_type = "ppo"
-            agent_2_type = partner_type or "greedy"
-            agent_1_pct = 100 if partner_prob is None or partner_prob == 0 else int((1.0 - partner_prob) * 100)
-            agent_2_pct = 0 if partner_prob is None or partner_prob == 0 else int(partner_prob * 100)
-            AgentDatabase.add_agent(
-                name=save_path.name,
-                layout=layout_name,
-                checkpoint_path=save_path,
-                agent_1=agent_1_type,
-                agent_1_pct=agent_1_pct,
-                agent_2=agent_2_type,
-                agent_2_pct=agent_2_pct,
-                reward_mean=round(float(reward_mean), 2),
-            )
-        except Exception as e:
-            print(f"[Training] Notice: could not auto-register agent in AgentDatabase: {e}")
+        }
+        with open(save_path / "metadata.json", "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2)
 
-    if shutdown_at_end and ray.is_initialized():
-        ray.shutdown()
+        if not is_multi:
+            update_status({
+                "status": "completed",
+                "recipe": recipe,
+                "layout": layout_name,
+                "current_iter": num_iters,
+                "total_iters": num_iters,
+                "reward_mean": round(float(reward_mean), 2),
+                "percent": 100.0,
+                "eta_seconds": 0,
+                "checkpoint_dir": str(checkpoint_dir),
+            }, status_dir)
+            try:
+                from gui.agent_database import AgentDatabase
+                agent_1_type = "ppo"
+                agent_2_type = partner_type or "greedy"
+                agent_1_pct = 100 if partner_prob is None or partner_prob == 0 else int((1.0 - partner_prob) * 100)
+                agent_2_pct = 0 if partner_prob is None or partner_prob == 0 else int(partner_prob * 100)
+                AgentDatabase.add_agent(
+                    name=save_path.name,
+                    layout=layout_name,
+                    checkpoint_path=save_path,
+                    agent_1=agent_1_type,
+                    agent_1_pct=agent_1_pct,
+                    agent_2=agent_2_type,
+                    agent_2_pct=agent_2_pct,
+                    reward_mean=round(float(reward_mean), 2),
+                )
+            except Exception as e:
+                print(f"[Training] Notice: could not auto-register agent in AgentDatabase: {e}")
 
-    return Path(checkpoint_dir)
+        return Path(checkpoint_dir)
+    finally:
+        trainer.stop()
+        if shutdown_at_end and ray.is_initialized():
+            ray.shutdown()
+
 
 
 def train_multi_layout(
-    recipe: str = "ppo_sp",
-    partner_type: str | None = None,
-    partner_prob: float | None = None,
-    num_iters: int = 650,
-    num_workers: int = 4,
-    out_dir: str | Path | None = None,
-    dry_run: bool = False,
-    max_concurrent: int = 1,
-    use_lstm: bool = True,
-    train_batch_size: int | None = None,
-    sgd_minibatch_size: int = 4000,
-    frame_stack: int = 4,
+    recipe: str = "ppo_sp", partner_type: str | None = None,
+    partner_prob: float | None = None, num_iters: int | None = None,
+    num_workers: int | None = None, out_dir: str | Path | None = None,
+    dry_run: bool = False, max_concurrent: int = 1,
+    use_lstm: bool | None = None, train_batch_size: int | None = None,
+    sgd_minibatch_size: int | None = None, frame_stack: int | None = None,
+    profile: str = "auto", seed: int | None = None,
 ) -> Path:
-    """Train an agent across all 5 benchmark layouts sequentially or concurrently."""
+    """Train separate policies using each layout's own configuration and budget."""
     partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
+    runs = {
+        layout: resolve_run_settings(
+            recipe, layout, partner_type, partner_prob, profile=profile,
+            num_iters=num_iters, num_workers=num_workers, seed=seed, use_lstm=use_lstm,
+            frame_stack=frame_stack, train_batch_size=train_batch_size,
+            sgd_minibatch_size=sgd_minibatch_size,
+        ) for layout in BENCHMARK_LAYOUTS
+    }
+    first = runs[BENCHMARK_LAYOUTS[0]][0]
     if out_dir:
         save_path = Path(out_dir)
+    elif first["profile"] == "bundled_sp":
+        save_path = REPO_ROOT / "models/ppo_new_self_matched"
+    elif recipe in ("ppo", "ppo_sp") and first["frame_stack"] > 1:
+        save_path = REPO_ROOT / "models/ppo_fr_self"
     else:
-        if frame_stack == 1 and recipe in ("ppo", "ppo_sp"):
-            save_path = REPO_ROOT / "models" / "ppo_new_self"
-        elif frame_stack > 1 and recipe in ("ppo", "ppo_sp"):
-            save_path = REPO_ROOT / "models" / "ppo_fr_self"
-        else:
-            save_path = REPO_ROOT / "models" / f"{recipe}_all_layouts"
+        save_path = REPO_ROOT / "models" / f"{recipe}_all_layouts"
+    # Validate every destination before touching status or starting any workers.
+    for layout, (_, manifest, _) in runs.items():
+        verify_run_directory(save_path / layout, manifest)
+    budgets = {layout: settings["num_iters"] for layout, (settings, _, _) in runs.items()}
+    total_iters = sum(budgets.values())
     save_path.mkdir(parents=True, exist_ok=True)
-
-    layouts = BENCHMARK_LAYOUTS
-    total_layouts = len(layouts)
-    overall_total_iters = total_layouts * num_iters
-    reward_means: dict[str, float] = {}
-
-    initial_eta = int((overall_total_iters / max(1, max_concurrent)) * 2)
-    update_status({
-        "status": "training",
-        "recipe": recipe,
-        "layout": "all_layouts",
-        "current_layout": layouts[0],
-        "layout_index": 1,
-        "total_layouts": total_layouts,
-        "current_iter": 0,
-        "total_iters": overall_total_iters,
-        "reward_mean": 0.0,
-        "percent": 0.0,
-        "eta_seconds": initial_eta,
-    }, save_path)
-
+    (save_path / "layout_budgets.json").write_text(json.dumps(budgets, indent=2) + "\n")
+    update_status({"status": "initializing", "recipe": recipe, "layout": "all_layouts",
+                   "current_iter": 0, "total_iters": total_iters, "reward_mean": 0,
+                   "percent": 0, "eta_seconds": total_iters * 2}, save_path)
     if dry_run:
-        print("[Dry Run] Verifying multi-layout pipeline for all 5 layouts...")
-        for l in layouts:
-            train_single_layout(
-                recipe=recipe,
-                layout_name=l,
-                partner_type=partner_type,
-                partner_prob=partner_prob,
-                num_iters=1,
-                num_workers=0,
-                out_dir=save_path / l,
-                dry_run=True,
-                layout_index=1,
-                total_layouts=total_layouts,
-                use_lstm=use_lstm,
-                frame_stack=frame_stack,
-            )
-        print("[Dry Run] Multi-layout dry run passed successfully!")
+        for index, (layout, (settings, _, _)) in enumerate(runs.items(), 1):
+            train_single_layout(recipe=recipe, layout_name=layout, partner_type=partner_type,
+                                partner_prob=partner_prob, out_dir=save_path / layout,
+                                dry_run=True, layout_index=index, total_layouts=len(runs),
+                                multi_layout_parent=save_path, **settings)
         return save_path
 
-    # First check for already completed layouts
-    pending_layouts: list[tuple[int, str]] = []
-    for l_idx, target_layout in enumerate(layouts, 1):
-        layout_out_dir = save_path / target_layout
-        meta_file = layout_out_dir / "metadata.json"
-        ckpts = sorted(layout_out_dir.glob("checkpoint_*"))
-        is_completed = False
-        if meta_file.is_file() and ckpts:
-            try:
-                ckpt_num = int(ckpts[-1].name.split("_")[-1])
-                if ckpt_num >= num_iters:
-                    with open(meta_file, "r", encoding="utf-8") as f:
-                        reward_means[target_layout] = json.load(f).get("reward_mean", 0.0)
-                    is_completed = True
-                    print(f"[Skip] {target_layout} already completed ({ckpt_num}/{num_iters} iters, reward: {reward_means[target_layout]:.2f}).")
-            except Exception:
-                pass
-        if not is_completed:
-            pending_layouts.append((l_idx, target_layout))
-
-    venv_python = REPO_ROOT / "overcooked-agent-eval" / ".venv" / "bin" / "python"
-    python_bin = str(venv_python) if venv_python.is_file() else sys.executable
-
-    if max_concurrent <= 1:
-        for l_idx, target_layout in pending_layouts:
-            print("\n" + "=" * 60)
-            print(f"[{l_idx}/{total_layouts}] TRAINING BENCHMARK LAYOUT: {target_layout}")
-            print("=" * 60)
-
-            layout_out_dir = save_path / target_layout
-            cmd = [
-                python_bin,
-                "-u",
-                "-m", "training.train_agent",
-                "--recipe", recipe,
-                "--partner-type", partner_type,
-                *(["--partner-prob", str(partner_prob)] if partner_prob is not None else []),
-                "--layout", target_layout,
-                "--iters", str(num_iters),
-                "--num-workers", str(num_workers),
-                "--frame-stack", str(frame_stack),
-                *(["--use-lstm"] if use_lstm else ["--no-lstm"]),
-                *(["--sgd-minibatch-size", str(sgd_minibatch_size)] if sgd_minibatch_size else []),
-                *(["--train-batch-size", str(train_batch_size)] if train_batch_size else []),
-                "--out-dir", str(layout_out_dir),
-                "--layout-index", str(l_idx),
-                "--total-layouts", str(total_layouts),
-                "--multi-layout-parent", str(save_path),
-            ]
-            subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
-
-            meta_file = layout_out_dir / "metadata.json"
-            if meta_file.is_file():
-                with open(meta_file, "r", encoding="utf-8") as f:
-                    reward_means[target_layout] = json.load(f).get("reward_mean", 0.0)
-            else:
-                reward_means[target_layout] = 0.0
-    else:
-        print(f"\n[Parallel] Running up to {max_concurrent} layouts concurrently ({num_workers} workers each)...")
-        active_procs: dict[str, tuple[int, subprocess.Popen]] = {}
-        pending_queue = list(pending_layouts)
-
-        while pending_queue or active_procs:
-            while len(active_procs) < max_concurrent and pending_queue:
-                l_idx, target_layout = pending_queue.pop(0)
-                layout_out_dir = save_path / target_layout
-                print(f"\n>>> [Parallel Launch] Layout [{l_idx}/{total_layouts}]: {target_layout} (workers={num_workers})")
-                cmd = [
-                    python_bin,
-                    "-u",
-                    "-m", "training.train_agent",
-                    "--recipe", recipe,
-                    "--partner-type", partner_type,
-                    *(["--partner-prob", str(partner_prob)] if partner_prob is not None else []),
-                    "--layout", target_layout,
-                    "--iters", str(num_iters),
-                    "--num-workers", str(num_workers),
-                    "--frame-stack", str(frame_stack),
-                    *(["--use-lstm"] if use_lstm else ["--no-lstm"]),
-                    *(["--sgd-minibatch-size", str(sgd_minibatch_size)] if sgd_minibatch_size else []),
-                    *(["--train-batch-size", str(train_batch_size)] if train_batch_size else []),
-                    "--out-dir", str(layout_out_dir),
-                    "--layout-index", str(l_idx),
-                    "--total-layouts", str(total_layouts),
-                    "--multi-layout-parent", str(save_path),
-                ]
-                proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT))
-                active_procs[target_layout] = (l_idx, proc)
-
-            time.sleep(2)
-
-            finished_layouts = []
-            for target_layout, (l_idx, proc) in active_procs.items():
-                ret = proc.poll()
-                if ret is not None:
-                    if ret != 0:
-                        raise RuntimeError(f"Training failed for {target_layout} with exit code {ret}")
-                    layout_out_dir = save_path / target_layout
-                    meta_file = layout_out_dir / "metadata.json"
-                    rm = 0.0
-                    if meta_file.is_file():
-                        try:
-                            with open(meta_file, "r", encoding="utf-8") as f:
-                                rm = json.load(f).get("reward_mean", 0.0)
-                        except Exception:
-                            pass
-                    reward_means[target_layout] = rm
-                    print(f"\n<<< [Parallel Complete] Layout [{l_idx}/{total_layouts}]: {target_layout} (Reward: {rm:.2f})")
-                    finished_layouts.append(target_layout)
-
-            for fl in finished_layouts:
-                del active_procs[fl]
-
-    overall_avg_reward = round(sum(reward_means.values()) / max(1, len(reward_means)), 2)
-
-    root_meta = {
-        "recipe": recipe,
-        "layout_name": "all_layouts",
-        "layouts": layouts,
-        "partner_type": partner_type,
-        "partner_prob": partner_prob,
-        "current_iter": overall_total_iters,
-        "total_iters": overall_total_iters,
-        "reward_mean": overall_avg_reward,
-        "reward_means": reward_means,
-        "checkpoint_dir": str(save_path),
-    }
-    with open(save_path / "metadata.json", "w", encoding="utf-8") as f:
-        json.dump(root_meta, f, indent=2)
-
-    update_status({
-        "status": "completed",
-        "recipe": recipe,
-        "layout": "all_layouts",
-        "current_layout": "all_layouts",
-        "current_iter": overall_total_iters,
-        "total_iters": overall_total_iters,
-        "reward_mean": overall_avg_reward,
-        "percent": 100.0,
-        "eta_seconds": 0,
-        "checkpoint_dir": str(save_path),
-    }, save_path)
+    python_bin = sys.executable
+    pending = list(enumerate(BENCHMARK_LAYOUTS, 1))
+    active = {}
     try:
-        from gui.agent_database import AgentDatabase
-        agent_1_type = "ppo"
-        agent_2_type = partner_type or "greedy"
-        agent_1_pct = 100 if partner_prob is None or partner_prob == 0 else int((1.0 - partner_prob) * 100)
-        agent_2_pct = 0 if partner_prob is None or partner_prob == 0 else int(partner_prob * 100)
-        AgentDatabase.add_agent(
-            name=save_path.name,
-            layout="all_layouts",
-            checkpoint_path=save_path,
-            agent_1=agent_1_type,
-            agent_1_pct=agent_1_pct,
-            agent_2=agent_2_type,
-            agent_2_pct=agent_2_pct,
-            reward_mean=round(float(overall_avg_reward), 2),
-        )
-    except Exception as e:
-        print(f"[Training] Notice: could not auto-register agent in AgentDatabase: {e}")
+        while pending or active:
+            while pending and len(active) < max(1, max_concurrent):
+                index, layout = pending.pop(0)
+                settings = runs[layout][0]
+                cmd = [python_bin, "-u", "-m", "training.train_agent",
+                       "--recipe", recipe, "--partner-type", partner_type,
+                       "--partner-prob", str(partner_prob), "--layout", layout,
+                       "--out-dir", str(save_path / layout), "--layout-index", str(index),
+                       "--total-layouts", str(len(runs)), "--multi-layout-parent", str(save_path)]
+                for key in ("profile", "num_iters", "num_workers", "seed", "frame_stack",
+                            "train_batch_size", "sgd_minibatch_size"):
+                    flag = "--iters" if key == "num_iters" else "--" + key.replace("_", "-")
+                    cmd.extend([flag, str(settings[key])])
+                cmd.append("--use-lstm" if settings["use_lstm"] else "--no-lstm")
+                active[layout] = subprocess.Popen(cmd, cwd=str(REPO_ROOT))
+            for layout, process in list(active.items()):
+                result = process.poll()
+                if result is not None:
+                    del active[layout]
+                    if result:
+                        raise RuntimeError(f"Training failed for {layout} with exit code {result}")
+            if active:
+                time.sleep(0.5)
+    finally:
+        for process in active.values():
+            process.terminate()
+        for process in active.values():
+            process.wait()
 
-    print("\n" + "=" * 60)
-    print(f"ALL-MAPS TRAINING COMPLETE FOR {recipe.upper()}!")
-    print(f"Average Reward Across 5 Layouts: {overall_avg_reward:+.2f}")
-    print(f"Per-Layout Rewards: {reward_means}")
-    print(f"Checkpoints Saved To: {save_path}")
-    print("=" * 60)
-
+    metadata = {layout: json.loads((save_path / layout / "metadata.json").read_text())
+                for layout in runs}
+    rewards = {layout: meta["reward_mean"] for layout, meta in metadata.items()}
+    reward_mean = round(sum(rewards.values()) / len(rewards), 2)
+    root_meta = {"recipe": recipe, "layout_name": "all_layouts", "layouts": list(runs),
+                 "partner_type": partner_type, "partner_prob": partner_prob,
+                 "profile": first["profile"], "current_iter": total_iters,
+                 "total_iters": total_iters, "layout_budgets": budgets,
+                 "environment_steps": sum(m["environment_steps"] for m in metadata.values()),
+                 "reward_metric": "sparse_reward_mean", "reward_mean": reward_mean,
+                 "reward_means": rewards, "checkpoint_dir": str(save_path)}
+    (save_path / "metadata.json").write_text(json.dumps(root_meta, indent=2) + "\n")
+    update_status({"status": "completed", "recipe": recipe, "layout": "all_layouts",
+                   "current_layout": "all_layouts", "current_iter": total_iters,
+                   "total_iters": total_iters, "reward_mean": reward_mean,
+                   "reward_metric": "sparse_reward_mean", "percent": 100,
+                   "eta_seconds": 0, "checkpoint_dir": str(save_path)}, save_path)
+    from gui.agent_database import AgentDatabase
+    AgentDatabase.add_agent(
+        name="ppo[new]" if save_path.name == "ppo_new_self_matched" else save_path.name,
+        layout="all_layouts", checkpoint_path=save_path, agent_1="ppo",
+        agent_1_pct=round(100 * (1 - partner_prob)), agent_2=partner_type,
+        agent_2_pct=round(100 * partner_prob), reward_mean=reward_mean,
+    )
     return save_path
 
 
@@ -867,8 +848,8 @@ def train(
     layout_name: str = "cramped_room",
     partner_type: str | None = None,
     partner_prob: float | None = None,
-    num_iters: int = 650,
-    num_workers: int = 4,
+    num_iters: int | None = None,
+    num_workers: int | None = None,
     out_dir: str | Path | None = None,
     dry_run: bool = False,
     layout_index: int | None = None,
@@ -876,10 +857,12 @@ def train(
     multi_layout_parent: str | Path | None = None,
     shutdown_at_end: bool = True,
     max_concurrent: int = 1,
-    use_lstm: bool = True,
+    use_lstm: bool | None = None,
     train_batch_size: int | None = None,
-    sgd_minibatch_size: int = 4000,
-    frame_stack: int = 4,
+    sgd_minibatch_size: int | None = None,
+    frame_stack: int | None = None,
+    profile: str = "auto",
+    seed: int | None = None,
 ) -> Path:
     """Execute training run supporting single-layout or all-maps training."""
     partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
@@ -898,6 +881,8 @@ def train(
             train_batch_size=train_batch_size,
             sgd_minibatch_size=sgd_minibatch_size,
             frame_stack=frame_stack,
+            profile=profile,
+            seed=seed,
         )
     if layout_name in ("all", "all_layouts", "all_maps"):
         return train_multi_layout(
@@ -913,6 +898,8 @@ def train(
             train_batch_size=train_batch_size,
             sgd_minibatch_size=sgd_minibatch_size,
             frame_stack=frame_stack,
+            profile=profile,
+            seed=seed,
         )
     return train_single_layout(
         recipe=recipe,
@@ -931,6 +918,8 @@ def train(
         train_batch_size=train_batch_size,
         sgd_minibatch_size=sgd_minibatch_size,
         frame_stack=frame_stack,
+        profile=profile,
+        seed=seed,
     )
 
 
@@ -939,9 +928,9 @@ def main() -> None:
     parser.add_argument(
         "--recipe",
         type=str,
-        choices=["ppo", "ppo_sp", "ppo_bc", "greedy", "ppo_greedy", "ppo_50_50", "custom"],
+        choices=["ppo", "ppo_sp", "ppo_new", "ppo_bc", "greedy", "ppo_greedy", "ppo_50_50", "custom"],
         default="ppo_sp",
-        help="Training recipe: ppo (Standard PPO), ppo_sp (Self-Play), ppo_bc (BC human model), greedy (Greedy Specialist), ppo_50_50 (50/50 mix), or custom.",
+        help="ppo_new replicates bundled self-play PPO; other recipes support custom experiments.",
     )
     parser.add_argument(
         "--partner-type",
@@ -965,14 +954,14 @@ def main() -> None:
     parser.add_argument(
         "--iters",
         type=int,
-        default=650,
-        help="Number of training iterations (default: 650)",
+        default=None,
+        help="Iterations (default: bundled layout budget, or 650 for custom training)",
     )
     parser.add_argument(
         "--num-workers",
         type=int,
-        default=4,
-        help="Number of parallel rollout workers per layout (default: 4)",
+        default=None,
+        help="Rollout workers (default: 30 bundled, 4 custom; bundled batches stay fixed)",
     )
     parser.add_argument(
         "--max-concurrent",
@@ -1013,8 +1002,8 @@ def main() -> None:
         "--use-lstm",
         dest="use_lstm",
         action="store_true",
-        default=True,
-        help="Use Carroll et al. LSTM recurrent network (default: True).",
+        default=None,
+        help="Enable experimental recurrence (custom profile only).",
     )
     parser.add_argument(
         "--no-lstm",
@@ -1026,30 +1015,34 @@ def main() -> None:
         "--train-batch-size",
         type=int,
         default=None,
-        help="Training batch size across all workers (default: num_workers * 400).",
+        help="Training batch (default: 12000 bundled; worker-aligned batch for custom).",
     )
     parser.add_argument(
         "--sgd-minibatch-size",
         type=int,
-        default=4000,
-        help="Minibatch size for SGD updates (default: 4000).",
+        default=None,
+        help="SGD minibatch (default: 2000 bundled, 4000 custom).",
     )
     parser.add_argument(
         "--frame-stack",
         type=int,
-        default=4,
-        help="Number of stacked observation frames (default: 4 for PPO_fr, set to 1 for vanilla PPO_new).",
+        default=None,
+        help="Observation history (default: 1 bundled, 4 custom; self-play k=1 selects bundled_sp).",
     )
     parser.add_argument(
         "--vanilla",
         action="store_true",
-        help="Shorthand for --frame-stack 1 (train vanilla single-frame PPO baseline).",
+        help="Replicate bundled self-play PPO: k=1, feedforward network, per-layout parameters and budget.",
     )
     parser.add_argument(
         "--all-padded",
         action="store_true",
         help="Train a single universal network across all 5 benchmark layouts padded to 9x5 (sampling random layout on reset).",
     )
+    parser.add_argument("--profile", choices=["auto", "bundled_sp", "custom"], default="auto",
+                        help="bundled_sp reads each bundled SP config; auto selects it for single-frame self-play.")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Training seed (default: bundled per-layout seed, or 0 custom).")
     args = parser.parse_args()
 
     frame_stack = 1 if args.vanilla else args.frame_stack
@@ -1072,6 +1065,8 @@ def main() -> None:
         train_batch_size=args.train_batch_size,
         sgd_minibatch_size=args.sgd_minibatch_size,
         frame_stack=frame_stack,
+        profile=args.profile,
+        seed=args.seed,
     )
 
 

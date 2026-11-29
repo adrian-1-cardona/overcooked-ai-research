@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import random
 import sys
 from pathlib import Path
 import numpy as np
@@ -13,21 +12,18 @@ for p in (REPO_ROOT, REPO_ROOT / "overcooked-agent-eval", REPO_ROOT / "external/
         sys.path.insert(0, str(p))
 
 from gui.agent_manager import create_agent
+from evaluation.policy_setup import load_evaluation_agents, seed_episode
 from overcooked_ai_py.mdp.actions import Action, Direction
 from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
 from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
 
 
 def run_episode(agent0_type: str, agent1_type: str, layout: str, seed: int, horizon: int = 400):
-    random.seed(seed)
-    np.random.seed(seed)
-    mdp = OvercookedGridworld.from_layout_name(layout)
+    mdp = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
     env = OvercookedEnv.from_mdp(mdp, horizon=horizon)
 
-    agent0, _ = create_agent(agent0_type, 0, mdp, layout)
-    agent1, _ = create_agent(agent1_type, 1, mdp, layout)
-
-    agents = [agent0, agent1]
+    agents = load_evaluation_agents(create_agent, (agent0_type, agent1_type), mdp, layout)
+    seed_episode(seed)
     score = partner_blocks = wall_blocks = joint_idle_steps = idle_streak = 0
     valid_tiles = set(mdp.get_valid_player_positions())
 

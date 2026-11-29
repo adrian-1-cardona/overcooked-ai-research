@@ -49,6 +49,10 @@ $PYTEST \
     tests/test_joint_step.py \
     tests/test_partner_env.py \
     tests/test_frame_stacked_agent.py \
+    tests/test_bundled_replication.py \
+    tests/test_matrix_evaluation.py \
+    tests/test_matched_training_ui.py \
+    tests/test_pretrained_ppo_identity.py \
     tests/test_timer_and_progress.py \
     -v
 
