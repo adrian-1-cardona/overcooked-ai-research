@@ -232,6 +232,10 @@ def build_trainer(
 
     # Probe spaces with a dummy environment
     probe_env = env_creator(env_config)
+    if partner_type == "bc" and partner_prob > 0:
+        # Warm canonical BC planners in the driver before rollout workers start.
+        for bc_env in probe_env._bc_envs.values():
+            _ = bc_env.mlam
     # RllibPPOModel/RllibLSTMPPOModel derives its convolutional input shape from this stacked space.
     ppo_obs_space = probe_env.ppo_observation_space
     greedy_obs_space = probe_env.greedy_observation_space
@@ -262,46 +266,20 @@ def build_trainer(
         if partner_type == "greedy":
             policies["greedy"] = (GreedyRllibPolicy, greedy_obs_space, action_space, {})
         elif partner_type == "bc":
-            import pickle
-            from human_aware_rl.imitation import behavior_cloning_tf2 as bc_module
-            from human_aware_rl.imitation.behavior_cloning_tf2 import BehaviorCloningPolicy
-            from experiments.run_pretrained_policy_comparison import bundled_checkpoint, LegacyPredictModel
+            from training.bc_partners import bc_policy_specs
 
-            original_bc_loader = bc_module.load_bc_model
-
-            def load_bc_model_compat(model_dir: str, verbose: bool = False):
-                model_path = Path(model_dir)
-                if (model_path / "model.keras").is_file():
-                    return original_bc_loader(model_dir, verbose=verbose)
-                if not (model_path / "saved_model.pb").is_file():
-                    raise FileNotFoundError(f"No BC model found under {model_path}")
-                model = bc_module.keras.models.load_model(str(model_path), compile=False)
-                session = bc_module.tf.compat.v1.keras.backend.get_session()
-                model = LegacyPredictModel(model, session)
-                with (model_path / "metadata.pickle").open("rb") as metadata_file:
-                    bc_params = pickle.load(metadata_file)
-                return model, bc_params
-
-            bc_module.load_bc_model = load_bc_model_compat
-
-            bc_root = bundled_checkpoint(layout_name, "BC") / "bc_params"
-            bc_dirs = [p for p in bc_root.iterdir() if p.is_dir()]
-            if bc_dirs:
-                policies["bc"] = (
-                    BehaviorCloningPolicy,
-                    probe_env.bc_observation_space,
-                    action_space,
-                    {
-                        "model_dir": str(bc_dirs[0]),
-                        "stochastic": True,
-                    },
-                )
+            layouts = probe_env.bc_layout_names or [layout_name]
+            policies.update(bc_policy_specs(
+                layouts, probe_env.bc_observation_space, action_space,
+                multi_layout=bool(probe_env.bc_layout_names),
+            ))
 
     def policy_mapping_fn(agent_id: str, *args: Any, **kwargs: Any) -> str:
         if agent_id.startswith("greedy"):
             return "greedy"
         if agent_id.startswith("bc"):
-            return "bc"
+            # Strip only the seat suffix; layout names themselves contain underscores.
+            return agent_id.rsplit("_", 1)[0]
         return "ppo"
 
     multiagent_config = {
@@ -320,12 +298,17 @@ def build_trainer(
             train_batch_size = max(train_batch_size, math.ceil(train_batch_size / batch_multiple) * batch_multiple)
     sgd_minibatch_size = min(sgd_minibatch_size, train_batch_size)
 
+    callbacks = TrainingCallbacks
+    if partner_type == "bc" and partner_prob > 0 and probe_env.bc_layout_names:
+        from training.bc_partners import UCBCTrainingCallbacks
+        callbacks = UCBCTrainingCallbacks
+
     trainer_config = {
         "env": env_name,
         "env_config": env_config,
         "multiagent": multiagent_config,
         "disable_env_checking": True,
-        "callbacks": TrainingCallbacks,
+        "callbacks": callbacks,
         "num_workers": num_workers,
         "num_gpus": 0,
         "train_batch_size": train_batch_size,

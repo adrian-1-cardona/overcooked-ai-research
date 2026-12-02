@@ -73,6 +73,9 @@ def agent_from_policy(policy, seat, env):
                 elif target_w >= w and target_h >= h:
                     p = np.zeros((target_w, target_h, c), dtype=o.dtype)
                     p[:, :, 11] = 1.0  # Impassable counter tile channel
+                    # Urgency is a global timing plane, including padded tiles.
+                    # Match the padded training MDP during the final 39 steps.
+                    p[:, :, -1] = o[0, 0, -1]
                     p[:w, :h, :] = o
                     padded.append(p)
                 else:

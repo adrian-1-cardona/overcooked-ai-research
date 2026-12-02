@@ -66,10 +66,24 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         partner_type: str = "greedy",
         partner_prob: float = 1.0,
         frame_stack: int = FRAME_STACK_SIZE,
+        bc_layout_names: list[str] | None = None,
     ) -> None:
         self.partner_type = partner_type
         self.partner_prob = partner_prob
         self.frame_stack = frame_stack
+        self.bc_layout_names = list(bc_layout_names or [])
+        self._bc_layout_by_terrain = {}
+        self._bc_envs = {}
+        if self.bc_layout_names:
+            from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
+            from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
+            from training.padded_layouts import get_padded_mdp
+
+            for layout in self.bc_layout_names:
+                terrain = tuple(map(tuple, get_padded_mdp(layout).terrain_mtx))
+                self._bc_layout_by_terrain[terrain] = layout
+                canonical = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
+                self._bc_envs[layout] = OvercookedEnv.from_mdp(canonical, horizon=400, info_level=0)
         super().__init__(
             base_env,
             reward_shaping_factor=reward_shaping_factor,
@@ -80,6 +94,20 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         self.greedy_observation_space = gymnasium.spaces.Box(
             low=-1.0, high=1.0, shape=(1,), dtype=np.float32
         )
+        if self.bc_layout_names:
+            self._agent_ids = set(self.observation_space.spaces)
+
+    def _possible_agent_ids(self) -> list[str]:
+        kinds = ["ppo", "greedy", "bc", "random"]
+        kinds.extend(f"bc_{layout}" for layout in self.bc_layout_names)
+        return [f"{kind}_{seat}" for kind in kinds for seat in (0, 1)]
+
+    def _current_bc_layout(self) -> str:
+        terrain = tuple(map(tuple, self.base_env.mdp.terrain_mtx))
+        try:
+            return self._bc_layout_by_terrain[terrain]
+        except KeyError as exc:
+            raise ValueError("No BC partner registered for the sampled kitchen") from exc
 
     def _setup_observation_space(self, agents: list[str]) -> None:
         if hasattr(self, "observation_space") and self.observation_space is not None:
@@ -103,10 +131,9 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
 
         # BC observation space only computed if BC partner is actually involved
         if self.partner_type == "bc" or any(a.startswith("bc") for a in agents):
-            try:
-                bc_obs_shape = self.base_env.featurize_state_mdp(dummy_state)[0].shape
-            except Exception:
-                bc_obs_shape = (64,)
+            encoder = (self._bc_envs[self._current_bc_layout()].featurize_state_mdp
+                       if self.bc_layout_names else self.base_env.featurize_state_mdp)
+            bc_obs_shape = encoder(dummy_state)[0].shape
         else:
             bc_obs_shape = (64,)
 
@@ -119,9 +146,7 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         self.greedy_observation_space = gymnasium.spaces.Box(
             low=-1.0, high=1.0, shape=(1,), dtype=np.float32
         )
-        all_possible_agents = [
-            "ppo_0", "ppo_1", "greedy_0", "greedy_1", "bc_0", "bc_1", "random_0", "random_1"
-        ]
+        all_possible_agents = self._possible_agent_ids()
         ob_space = {}
         for a in all_possible_agents:
             if a.startswith("ppo"):
@@ -135,9 +160,7 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
     def _setup_action_space(self, agents: list[str]) -> None:
         if hasattr(self, "action_space") and self.action_space is not None:
             return
-        all_possible_agents = [
-            "ppo_0", "ppo_1", "greedy_0", "greedy_1", "bc_0", "bc_1", "random_0", "random_1"
-        ]
+        all_possible_agents = self._possible_agent_ids()
         action_sp = {
             a: gymnasium.spaces.Discrete(len(Action.ALL_ACTIONS))
             for a in all_possible_agents
@@ -162,6 +185,14 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         if agent_id.startswith("ppo"):
             return lambda state: self.base_env.lossless_state_encoding_mdp(state)
         if agent_id.startswith("bc"):
+            if self.bc_layout_names:
+                # Coordinates are preserved by padding. Use the original kitchen's
+                # feature encoder/planner so added counters never alter BC inputs.
+                layout = self._current_bc_layout()
+                expected = f"bc_{layout}_"
+                if not agent_id.startswith(expected):
+                    raise ValueError(f"BC agent {agent_id} does not match kitchen {layout}")
+                return self._bc_envs[layout].featurize_state_mdp
             return lambda state: self.base_env.featurize_state_mdp(state)
         if agent_id.startswith("greedy"):
             return lambda state: (np.zeros((1,), dtype=np.float32), np.zeros((1,), dtype=np.float32))
@@ -183,7 +214,10 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
     def _populate_agents(self) -> list[str]:
         agents = ["ppo"]
         if np.random.uniform() < self.partner_prob:
-            agents.append(self.partner_type)
+            partner = self.partner_type
+            if partner == "bc" and self.bc_layout_names:
+                partner = f"bc_{self._current_bc_layout()}"
+            agents.append(partner)
         else:
             agents.append("ppo")
 
@@ -259,5 +293,6 @@ def create_padded_multi_layout_env(
         partner_type=partner_type,
         partner_prob=partner_prob,
         frame_stack=frame_stack,
+        bc_layout_names=layout_names if partner_type == "bc" else None,
     )
 

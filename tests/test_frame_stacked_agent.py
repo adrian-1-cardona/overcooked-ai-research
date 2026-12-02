@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for path in (REPO_ROOT, REPO_ROOT / "overcooked-agent-eval", REPO_ROOT / "external/overcooked_ai/src"):
@@ -17,6 +18,26 @@ from overcooked_ai_py.mdp.actions import Action, Direction
 from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
 from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
 from training.frame_stacked_agent import FrameStackedRlLibAgent
+
+
+@pytest.mark.parametrize("layout", ["cramped_room", "asymmetric_advantages", "coordination_ring",
+                                     "forced_coordination", "counter_circuit_o_1order"])
+def test_padded_inference_matches_training_encoding_including_late_game(layout):
+    from training.checkpoint_policy import agent_from_policy
+    from training.padded_layouts import get_padded_mdp
+
+    env = OvercookedEnv.from_mdp(OvercookedGridworld.from_layout_name(layout, old_dynamics=True), horizon=400)
+    padded_env = OvercookedEnv.from_mdp(get_padded_mdp(layout), horizon=400)
+    policy = RecordingPolicy()
+    policy.observation_space = SimpleNamespace(shape=(9, 5, 104))
+    for seat in (0, 1):
+        agent = agent_from_policy(policy, seat, env)
+        for timestep in (0, 360, 361, 399):
+            env.state.timestep = timestep
+            agent.reset()
+            actual = agent.featurize(env.state)[seat]
+            raw = padded_env.lossless_state_encoding_mdp(env.state)[seat]
+            np.testing.assert_array_equal(actual, np.concatenate([raw] * 4, axis=-1))
 
 
 class RecordingPolicy:

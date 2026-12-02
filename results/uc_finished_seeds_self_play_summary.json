@@ -1,0 +1,88 @@
+{
+  "evaluation": "self-play only; completed UC seeds 0 and 1",
+  "episodes_per_layout_per_training_seed": 100,
+  "total_episodes": 1000,
+  "horizon": 400,
+  "score_metric": "team_sparse_return",
+  "training_seeds_complete": 2,
+  "planned_training_seeds": 5,
+  "statistic": "sample standard deviation across two independently trained seeds; preliminary",
+  "baseline_source": "results/matched_self_play_matrix.csv",
+  "checkpoints": {
+    "uc_fr_self_seed0": {
+      "path": "/Users/adriancardina/Desktop/research/models/uc_fr_self_seed0/checkpoint_000650/checkpoint-650",
+      "sha256": "debdebb147b057abe8123249a71d01061780afe0e24c00ba34fca49d2cc020b9"
+    },
+    "uc_fr_self_seed1": {
+      "path": "/Users/adriancardina/Desktop/research/models/uc_fr_self_seed1/checkpoint_000650/checkpoint-650",
+      "sha256": "bbba458f149003b2d3c30d66db955d879e400b31f24b0072bc15d72aa1d3ea29"
+    }
+  },
+  "summary": [
+    {
+      "layout": "cramped_room",
+      "seed_0": 216.2,
+      "seed_1": 206.4,
+      "n_training_seeds": 2,
+      "mean": 211.3,
+      "sample_std_across_training_seeds": 6.93,
+      "ppo_new_self_matched": 220.4,
+      "ppo_sp": 230.6
+    },
+    {
+      "layout": "asymmetric_advantages",
+      "seed_0": 441.4,
+      "seed_1": 436.8,
+      "n_training_seeds": 2,
+      "mean": 439.1,
+      "sample_std_across_training_seeds": 3.25,
+      "ppo_new_self_matched": 443.2,
+      "ppo_sp": 438.0
+    },
+    {
+      "layout": "coordination_ring",
+      "seed_0": 0.2,
+      "seed_1": 0.0,
+      "n_training_seeds": 2,
+      "mean": 0.1,
+      "sample_std_across_training_seeds": 0.14,
+      "ppo_new_self_matched": 223.0,
+      "ppo_sp": 237.8
+    },
+    {
+      "layout": "forced_coordination",
+      "seed_0": 0.2,
+      "seed_1": 0.0,
+      "n_training_seeds": 2,
+      "mean": 0.1,
+      "sample_std_across_training_seeds": 0.14,
+      "ppo_new_self_matched": 179.4,
+      "ppo_sp": 178.4
+    },
+    {
+      "layout": "counter_circuit_o_1order",
+      "seed_0": 0.0,
+      "seed_1": 0.0,
+      "n_training_seeds": 2,
+      "mean": 0.0,
+      "sample_std_across_training_seeds": 0.0,
+      "ppo_new_self_matched": 158.2,
+      "ppo_sp": 160.8
+    },
+    {
+      "layout": "MACRO",
+      "seed_0": 131.6,
+      "seed_1": 128.64,
+      "n_training_seeds": 2,
+      "mean": 130.12,
+      "sample_std_across_training_seeds": 2.09,
+      "ppo_new_self_matched": 244.84,
+      "ppo_sp": 249.12
+    }
+  ],
+  "validation": {
+    "expected_episode_coverage_verified": true,
+    "ten_reference_episode_metrics_match_final_batch": true,
+    "ten_reference_action_sequences_verified": true
+  }
+}

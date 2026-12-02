@@ -137,6 +137,9 @@ def resolve_run_settings(recipe, layout, partner_type, partner_prob, *, profile=
                     "reward_shaping_horizon": max(1, min(5_000_000, int(settings["num_iters"] * batch * 0.8))),
                     "anneal_shaping": True, "entropy_coeff": 0.1,
                     "reward_metric": "sparse_reward_mean"}
+        if partner_type == "bc" and partner_prob > 0:
+            # Corrected BC runs must never resume older partner-loading behavior.
+            manifest["bc_partner_routing"] = "canonical_layout_v1"
         budget = {"iterations": settings["num_iters"],
                   "environment_steps": settings["num_iters"] * batch,
                   "matches_bundled_budget": False}

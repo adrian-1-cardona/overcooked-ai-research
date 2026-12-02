@@ -48,7 +48,61 @@ Custom experiments anneal shaping to zero within the first 80% of their budget,
 capped at five million environment steps; the bundled profile keeps its exact
 per-layout shaping horizon.
 
-After training, evaluate with:
+## Universal companion with BC partners
+
+For padded multi-kitchen training, each BC episode uses the frozen bundled BC
+model for the kitchen sampled on reset. Both chef seats are randomized. PPO
+keeps one shared policy across kitchens and is the only policy that learns.
+The BC input uses the canonical kitchen's feature encoder and planner; PPO
+receives the padded spatial encoding with the requested frame history.
+Missing or ambiguous BC assets fail before training rather than substituting a
+partner. Corrected BC runs have `bc_partner_routing: canonical_layout_v1` in
+their configuration and cannot resume earlier BC runs.
+
+The five-seed Step 2 experiment, matching the current self-play runs' explicit
+feedforward architecture and 12,800-step batches, is:
+
+```bash
+overcooked-agent-eval/.venv/bin/python -u -m training.run_multiseed \
+  --name uc_fr_bc --seeds 0 1 2 3 4 --recipe ppo_bc --all-padded \
+  --profile custom --no-lstm --frame-stack 4 --partner-prob 0.5 \
+  --iters 650 --train-batch-size 12800 --sgd-minibatch-size 2000 \
+  --num-workers 4 --max-parallel 1
+```
+
+This command starts new training; a successful short validation does not
+complete Step 2. Evaluate the finished five seeds separately. The bundled BC
+partners used here are training partners and must not also be described as
+held-out BC partners in the paper's unseen-partner evaluation.
+
+UC+BC also records kitchen-specific sparse rewards, separate self-play/BC
+scores, kitchen sampling fractions, BC episode fraction, and BC seat balance
+in `logs/result.json`. Use these to check coverage and detect a kitchen being
+masked by a strong overall average. Sparse reward and shaping annealing retain
+the same definitions as the self-play comparison.
+
+For the matched frame-history ablation, use a fresh `--name uc_k1_bc` and
+`--frame-stack 1`, keeping `--profile custom --no-lstm` and all other settings
+the same. The explicit custom profile prevents selecting the separate bundled
+self-play replication recipe.
+
+For an interim **self-play-only** evaluation of the two completed feedforward
+UC seeds, batch decisions across independent games in one process:
+
+```bash
+overcooked-agent-eval/.venv/bin/python -u -m evaluation.batched_self_play \
+  --name uc_fr_self --seeds 0 1 --episodes 100 --batch-size 100 \
+  --output results/uc_finished_seeds_self_play.csv
+```
+
+This preserves separate frame histories and Python action RNGs for each game,
+records checkpoint hashes, and saves every completed game group. `--resume`
+validates the saved episode identities and checkpoint hashes before continuing.
+This is a two-training-seed interim result, not the final five-seed estimate or
+an unseen-partner test. The general `evaluation.eval_matrix` runner remains
+available for cross-play and recurrent policies.
+
+After baseline replication training, evaluate with:
 
 ```bash
 overcooked-agent-eval/.venv/bin/python -m evaluation.eval_matrix \
