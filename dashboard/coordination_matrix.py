@@ -239,7 +239,7 @@ def render_matrix(
 # Main Dashboard Tabs
 # -----------------------------------------------------------------------------
 tab_labels = (
-    ["Consolidated (Macro)", "Side-by-Side: fr vs ppo"]
+    ["Consolidated (Macro)"]
     + [f"Layout: {lvl}" for lvl in selected_levels]
     + ["Training Curves", "Raw Data"]
 )
@@ -268,86 +268,8 @@ with tabs[0]:
         subtitle=f"Averaged across {len(selected_levels)} layout(s): {', '.join(selected_levels)}",
     )
 
-# 2. Side-by-Side Comparison Tab: ppo[fr,...] vs Baseline
-with tabs[1]:
-    # Determine the primary frame-stack model and baseline model present in data
-    pref_fs = get_display_name("ppo_fr_self")
-    pref_base = get_display_name("ppo_sp")
-    
-    fs_key = pref_fs if pref_fs in all_display_agents else (
-        get_display_name("frppovgreedy") if get_display_name("frppovgreedy") in all_display_agents else all_display_agents[0]
-    )
-    base_key = pref_base if pref_base in all_display_agents else (
-        get_display_name("ppo_v_greedy") if get_display_name("ppo_v_greedy") in all_display_agents else (
-            all_display_agents[1] if len(all_display_agents) > 1 else all_display_agents[0]
-        )
-    )
-
-    st.subheader(f"Direct Comparison: {fs_key} vs {base_key}")
-    st.markdown(
-        f"Directly isolates **`{fs_key}`** against the baseline **`{base_key}`** "
-        "paired with foreign partners across the selected levels."
-    )
-
-    comp_df = raw_df[raw_df["level"].isin(selected_levels)].copy()
-
-    # Compare when playing with Greedy and PPO[self]
-    partner_keys = [p for p in [get_display_name("greedy"), get_display_name("ppo_sp"), get_display_name("bc")] if p in all_display_agents]
-    if not partner_keys:
-        partner_keys = [a for a in all_display_agents if a != fs_key][:2]
-
-    col_fs, col_base, col_delta = st.columns(3)
-
-    fs_scores = comp_df[
-        (comp_df["agent_0_display"] == fs_key)
-        & (comp_df["agent_1_display"].isin(partner_keys))
-    ].groupby("agent_1_display")["score"].mean()
-
-    base_scores = comp_df[
-        (comp_df["agent_0_display"] == base_key)
-        & (comp_df["agent_1_display"].isin(partner_keys))
-    ].groupby("agent_1_display")["score"].mean()
-
-    with col_fs:
-        st.markdown(f"#### {fs_key}")
-        for p in partner_keys:
-            val = fs_scores.get(p, 0.0)
-            st.metric(f"Paired with {p}", f"{val:.1f} pts")
-
-    with col_base:
-        st.markdown(f"#### {base_key}")
-        for p in partner_keys:
-            val = base_scores.get(p, 0.0)
-            st.metric(f"Paired with {p}", f"{val:.1f} pts")
-
-    with col_delta:
-        st.markdown("#### Frame Stack Advantage (Δ)")
-        for p in partner_keys:
-            v_fs = fs_scores.get(p, 0.0)
-            v_base = base_scores.get(p, 0.0)
-            diff = v_fs - v_base
-            pct = (diff / max(v_base, 0.001)) * 100
-            st.metric(
-                f"Advantage vs {p}",
-                f"{diff:+.1f} pts",
-                delta=f"{pct:+.1f}%",
-            )
-
-    st.markdown("---")
-    st.markdown("##### Detailed Head-to-Head Table")
-    head_pivot = comp_df[
-        (comp_df["agent_0_display"].isin([fs_key, base_key]))
-        & (comp_df["agent_1_display"].isin(selected_cols))
-    ].pivot_table(
-        index="agent_0_display",
-        columns="agent_1_display",
-        values="score",
-        aggfunc="mean",
-    )
-    st.dataframe(head_pivot.round(1), use_container_width=True)
-
 # 3. Individual Level Tabs
-for idx, lvl in enumerate(selected_levels, start=2):
+for idx, lvl in enumerate(selected_levels, start=1):
     with tabs[idx]:
         st.subheader(f"Level: {lvl} Coordination Matrix")
         level_df = df[df["level"] == lvl]
