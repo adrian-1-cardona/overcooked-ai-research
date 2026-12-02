@@ -171,7 +171,7 @@ def build_trainer(
                          "run_config": manifest, "training_budget": budget}
 
     num_workers = 4 if num_workers is None else num_workers
-    lr = 2.5e-4 if lr is None else lr
+    lr = 1.63e-4 if lr is None else lr
     seed = 0 if seed is None else seed
     use_lstm = True if use_lstm is None else use_lstm
     frame_stack = 4 if frame_stack is None else frame_stack
@@ -333,13 +333,13 @@ def build_trainer(
         "rollout_fragment_length": rollout_fragment_length,
         "num_sgd_iter": 8,
         "lr": lr,
-        "gamma": 0.99,
-        "lambda": 0.98,
-        "clip_param": 0.1,
+        "gamma": 0.964,
+        "lambda": 0.6,
+        "clip_param": 0.132,
         "vf_loss_coeff": 0.01,
         "kl_coeff": 0.2,
         "grad_clip": 0.25,
-        "entropy_coeff_schedule": [[0, 0.2], [300000, 0.0]],
+        "entropy_coeff_schedule": [[0, 0.2], [300000, 0.1]],
         "seed": seed,
         "framework": "tf",
         "eager_tracing": False,
