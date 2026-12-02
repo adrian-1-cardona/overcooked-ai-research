@@ -404,15 +404,28 @@ with tabs[-2]:
         "all_layouts_padded": 249.12,
     }
 
+    LOG_DISPLAY_MAP = {
+        "ppo_new_training": "ppo[new] (matched)",
+        "uc_fr_self_multiseed": "UC fr_ppo[new] (live 5-seed)",
+        "ppo_fr_self_multiseed": "ppo_fr[self] (live 5-seed)",
+        "ppo_fr_self_training": "ppo[fr,self]",
+        "ppo_fr_bc_training": "ppo[fr,bc]",
+        "ppo_padded_all_training": "UC",
+    }
+
     log_files = sorted(Path("results").glob("*training*.log")) + sorted(Path("results").glob("*multiseed*.log"))
-    log_map = {p.stem: p for p in log_files}
+    log_map = {LOG_DISPLAY_MAP.get(p.stem, p.stem): p for p in log_files}
 
     if not log_map:
         st.info("No training logs found in `results/`.")
     else:
-        default_logs = [k for k in ("ppo_new_training", "uc_fr_self_multiseed", "ppo_fr_self_multiseed") if k in log_map]
+        default_logs = [
+            LOG_DISPLAY_MAP[k]
+            for k in ("ppo_new_training", "uc_fr_self_multiseed", "ppo_fr_self_multiseed")
+            if LOG_DISPLAY_MAP[k] in log_map
+        ]
         selected_logs = st.multiselect(
-            "Select Training Runs",
+            "Select Agents (Live & Finished)",
             options=list(log_map.keys()),
             default=default_logs or list(log_map.keys())[:2],
         )
