@@ -86,6 +86,60 @@ For the matched frame-history ablation, use a fresh `--name uc_k1_bc` and
 the same. The explicit custom profile prevents selecting the separate bundled
 self-play replication recipe.
 
+### Automatic Step 2 queue
+
+The per-user macOS background job `org.overcooked.uc-fr-bc-step2` runs
+`training.queue_uc_bc`. Install it once with:
+
+```bash
+overcooked-agent-eval/.venv/bin/python -m training.install_uc_bc_queue
+```
+
+It waits for **all five seeds of both** `uc_fr_self` and `ppo_fr_self_ms` to
+finish and for their coordinator processes to exit. It verifies all 30 final
+model records, the 650-iteration budgets, sampling/training counters, and final
+checkpoint files before starting the five-seed UC+BC command above. Seeds run
+sequentially, with four rollout workers. Current training is never terminated.
+
+After all five UC+BC seeds finish and their checkpoints pass the same checks,
+the queue runs:
+
+```bash
+overcooked-agent-eval/.venv/bin/python -u -m evaluation.aggregate_seeds \
+  --name uc_fr_bc --seeds 0 1 2 3 4 --partners ppo_sp greedy \
+  --episodes 100 --workers 1 --focus-target --reuse-validated
+```
+
+This evaluates five pairings per kitchen and seed: UC+BC self-play, and each
+seat order with pretrained self-play PPO and greedy. It verifies all **12,500
+games** before reporting per-kitchen and macro means and sample standard
+deviations across five training seeds. The BC models used during training are
+not labeled held-out partners. Held-out kitchens and human evaluation remain
+separate research stages.
+
+Local queue files live in `results/uc_fr_bc_pipeline/`: `plan.json`,
+`status.json`, `queue.log`, `queue.err.log`, `training.log`, and `evaluation.log`.
+Completed summaries go to `results/uc_fr_bc_multiseed_summary.csv` and its
+companion manifest. The plan pins the reviewed source files and bundled BC/PPO
+assets. Changed code/assets, failed dependencies, failed subprocesses, or
+incomplete results stop the queue and record an error. Completed seed evaluations
+are reused only when their rules, episode identities, and checkpoint hashes match.
+
+The job survives closing Codex and runs again at user login; interrupted model
+training resumes from verified checkpoints. A file lock and checks for active
+coordinators prevent duplicate launches. A recorded failure stays stopped until
+reviewed and explicitly retried with `training.queue_uc_bc --retry-failed`.
+`caffeinate -i` prevents idle system sleep while the queue is active and releases
+that assertion when it exits; manual sleep, shutdown, or closing a laptop lid
+can still interrupt progress. The original prerequisites must themselves finish
+successfully; this queue does not restart them after a reboot.
+
+Inspect the gate without launching training:
+
+```bash
+overcooked-agent-eval/.venv/bin/python -m training.queue_uc_bc --inspect
+```
+
 For an interim **self-play-only** evaluation of the two completed feedforward
 UC seeds, batch decisions across independent games in one process:
 

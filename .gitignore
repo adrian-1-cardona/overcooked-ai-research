@@ -16,3 +16,4 @@ models/**/logs/
 *.metadata_never_index
 models/**/checkpoint_*/
 *.bak
+results/uc_fr_bc_pipeline/

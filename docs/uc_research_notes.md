@@ -68,7 +68,7 @@ sequences; the final batch also matched their scores and collision counts.
 | Stage | Completion criterion | Current state |
 | --- | --- | --- |
 | Step 1: self-play comparison | Both five-seed conditions finish; evaluate every kitchen, self-play and both seat orders with test partners; report per-kitchen and macro seed statistics | Training running; only UC seeds 0–1 evaluated |
-| Step 2: partner diversity | Five fresh `uc_fr_bc` seeds finish with 50/50 self/BC episodes; evaluate with the same protocol; compare each kitchen and held-out partners against UC self-play | Kitchen-specific BC routing and logging fixed; real 800-step worker training check passed; full experiment not started |
+| Step 2: partner diversity | Five fresh `uc_fr_bc` seeds finish with 50/50 self/BC episodes; evaluate with the same protocol; compare each kitchen and held-out partners against UC self-play | Kitchen-specific BC routing and logging fixed; real 800-step worker training check passed; full experiment queued behind both current experiments |
 | Step 3: frame ablation | Five `uc_k1_bc` seeds finish with all other settings matched; compare k=1 and k=4 across kitchens/partners | Commands prepared; full experiment not started |
 | Step 4: unseen kitchen | Implement explicit training-kitchen selection; for each of five held-out kitchens, train on the other four with five seeds and evaluate without further training on the held-out kitchen | Launcher support and experiments remain to be implemented |
 | Step 5: companion evidence | Freeze test partner identities independently of training BC partners; test both seats; define human-study protocol, consent and applicable institutional review before recruiting | Held-out partner split and human study remain outstanding |
@@ -87,13 +87,19 @@ UC. Include an equal-total-experience comparison before attributing any score
 difference solely to sharing one model. Keep evaluation seeds, horizon, cooking
 rules, and checkpoint selection consistent across conditions. Summaries must
 verify complete episode/layout/seat coverage and report the actual training-seed
-count; the current aggregator still needs explicit coverage validation before
-publication use. Checkpoint files are ignored by Git: preserve completed models
+count; the aggregator now rejects incomplete or duplicate games, mixed rules, and
+mismatched checkpoint identities before writing a summary. Checkpoint files are ignored by Git: preserve completed models
 separately and verify their recorded hashes before later evaluations.
 
-The current jobs remain running. The commands below are manual experiment
-launches; no automatic follow-on training job has been installed. Step 2 is
-complete only after its full training and evaluation, not after the short check.
+The current jobs remain running. A local dependency-gated Step 2 queue is now
+configured to wait for all five seeds of both current experiments and their final
+checkpoints, then train five UC+BC seeds sequentially and evaluate all 12,500
+self-play/cross-play games. Installation and recovery details are in
+`training/README.md`, under Automatic Step 2 queue. Runtime status is recorded in
+`results/uc_fr_bc_pipeline/status.json`. Do not start the manual Step 2 command
+alongside the queued job. The queue does not schedule the k=1 ablation, held-out
+kitchen experiments, or a human study. Step 2 is complete only after its full
+training and validated evaluation, not after the short check.
 
 ## 5. Copy-Pasteable Commands (5-Seed Runner & Aggregator)
 

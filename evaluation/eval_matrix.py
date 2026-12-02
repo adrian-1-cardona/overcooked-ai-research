@@ -113,12 +113,14 @@ def parse_args() -> argparse.Namespace:
         help="Path to save the output CSV (default: results/matrix.csv).",
     )
     parser.add_argument("--seed", type=int, default=1000, help="First paired episode seed (stride: 37).")
+    parser.add_argument("--focus-agent", default=None,
+                        help="Only evaluate pairings containing this agent, including both seats.")
     args = parser.parse_args()
     if args.episodes < 1 or args.horizon < 1 or args.workers < 1:
         parser.error("episodes, horizon, and workers must be positive")
     row_agents = args.row_agents if args.row_agents is not None else list(args.agents)
     col_agents = args.col_agents if args.col_agents is not None else list(args.agents)
-    if not build_matchups(row_agents, col_agents, self_play_only=args.self_play_only):
+    if not build_matchups(row_agents, col_agents, self_play_only=args.self_play_only, focus_agent=args.focus_agent):
         parser.error("No matchups remain for the selected --row-agents, --col-agents, and --self-play-only flags.")
     return args
 
@@ -127,11 +129,14 @@ def build_matchups(
     row_agents: list[str],
     col_agents: list[str],
     self_play_only: bool = False,
+    focus_agent: str | None = None,
 ) -> list[tuple[str, str]]:
     """Build ordered (agent_0, agent_1) pairs for square, rectangular, or diagonal evaluation."""
     pairs = list(itertools.product(row_agents, col_agents))
     if self_play_only:
         pairs = [(a0, a1) for a0, a1 in pairs if a0 == a1]
+    if focus_agent is not None:
+        pairs = [(a0, a1) for a0, a1 in pairs if focus_agent in (a0, a1)]
     return pairs
 
 
@@ -200,11 +205,12 @@ def _evaluate_level_worker(
     base_seed: int = 1000,
     col_agents: list[str] | None = None,
     self_play_only: bool = False,
+    focus_agent: str | None = None,
 ) -> list[dict[str, Any]]:
     """Worker process evaluating selected agent pairings on a single layout."""
     rows = []
     effective_col_agents = agents if col_agents is None else col_agents
-    for a0, a1 in build_matchups(agents, effective_col_agents, self_play_only=self_play_only):
+    for a0, a1 in build_matchups(agents, effective_col_agents, self_play_only=self_play_only, focus_agent=focus_agent):
         for trial in range(k):
             seed = base_seed + trial * 37
             score, dishes, collisions = run_single_episode(
@@ -241,7 +247,7 @@ def main() -> None:
 
     row_agents = args.row_agents if args.row_agents is not None else list(args.agents)
     col_agents = args.col_agents if args.col_agents is not None else list(args.agents)
-    matchups = build_matchups(row_agents, col_agents, self_play_only=args.self_play_only)
+    matchups = build_matchups(row_agents, col_agents, self_play_only=args.self_play_only, focus_agent=args.focus_agent)
     levels = args.levels
     k = args.episodes
     horizon = args.horizon
@@ -287,6 +293,7 @@ def main() -> None:
                     args.seed,
                     col_agents,
                     args.self_play_only,
+                    args.focus_agent,
                 )
                 for level in levels
             ]
@@ -390,6 +397,7 @@ def main() -> None:
         os.fsync(f.fileno())
 
     manifest = {"agents": list(dict.fromkeys([*row_agents, *col_agents])),
+                "focus_agent": args.focus_agent,
                 "row_agents": row_agents, "col_agents": col_agents,
                 "self_play_only": args.self_play_only, "layouts": levels, "episodes_per_pair_per_layout": k,
                 "episode_seeds": [args.seed + trial * 37 for trial in range(k)],
