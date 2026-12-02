@@ -1,12 +1,17 @@
 {
-  "status": "completed",
-  "recipe": "ppo_50_50",
+  "status": "training",
+  "recipe": "ppo_sp",
   "layout": "all_layouts",
-  "current_layout": "all_layouts",
-  "current_iter": 3250,
+  "current_layout": "cramped_room",
+  "layout_index": 1,
+  "total_layouts": 5,
+  "current_iter": 90,
   "total_iters": 3250,
-  "reward_mean": 314.21,
-  "percent": 100.0,
-  "eta_seconds": 0,
-  "checkpoint_dir": "/Users/adriancardina/Desktop/research/models/ppo_v_greedy"
+  "layout_iter": 90,
+  "layout_total_iters": 650,
+  "reward_mean": 167.6,
+  "percent": 2.8,
+  "eta_seconds": 61370,
+  "layout_eta_seconds": 10875,
+  "reward_metric": "sparse_reward_mean"
 }
