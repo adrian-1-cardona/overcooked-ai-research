@@ -39,7 +39,7 @@ python runover.py
 Generated results are written under `overcooked-agent-eval/results/` and are ignored by Git.
 
 ## Project Documentation
-
+- overcooked repo : https://github.com/HumanCompatibleAI/overcooked_ai
 - [`overcooked-agent-eval/`](overcooked-agent-eval/) contains custom agents, experiments, metrics, and tests.
 - [`project_docs/`](project_docs/) contains the proposal and research notes.
 - [`work_done/`](work_done/) contains milestone reports and reproduction details.
