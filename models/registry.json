@@ -1,5 +1,19 @@
 [
   {
+    "id": "ppo_new_self_matched",
+    "name": "ppo[new]",
+    "date_trained": "12/01/2026",
+    "time_trained": "14:23",
+    "checkpoint_path": "/Users/adriancardina/Desktop/research/models/ppo_new_self_matched",
+    "layout": "all_layouts",
+    "recipe": "ppo_new",
+    "reward_mean": 243.88,
+    "agent_1": "ppo",
+    "agent_1_pct": 100,
+    "agent_2": "ppo",
+    "agent_2_pct": 0
+  },
+  {
     "id": "ppo_padded_all",
     "name": "UC",
     "date_trained": "11/19/2026",
@@ -8,20 +22,6 @@
     "layout": "all_layouts_padded",
     "recipe": "ppo_sp",
     "reward_mean": 156.2,
-    "agent_1": "ppo",
-    "agent_1_pct": 100,
-    "agent_2": "ppo",
-    "agent_2_pct": 0
-  },
-  {
-    "id": "ppo_new_self",
-    "name": "ppo[new] (legacy)",
-    "date_trained": "11/19/2026",
-    "time_trained": "03:06",
-    "checkpoint_path": "/Users/adriancardina/Desktop/research/models/ppo_new_self",
-    "layout": "all_layouts",
-    "recipe": "ppo_sp",
-    "reward_mean": 262.57,
     "agent_1": "ppo",
     "agent_1_pct": 100,
     "agent_2": "ppo",
