@@ -748,6 +748,15 @@ class OvercookedApp:
             text_color=(0, 0, 0),
             font_size=13,
         )
+        self.btn_view_training_graph = UIButton(
+            rect=(sb_x, 472, sb_w, 34),
+            text="View Training Graph",
+            on_click=self._open_training_graph_streamlit,
+            bg_color=(235, 238, 245),
+            hover_color=(220, 225, 235),
+            text_color=(0, 0, 0),
+            font_size=13,
+        )
         self.btn_pause_training = UIButton(
             rect=(sb_x, 326, half_train_btn_w, 36),
             text="Pause training",
@@ -1040,6 +1049,24 @@ class OvercookedApp:
             subprocess.Popen(["osascript", "-e", apple_script])
         except Exception as e:
             print(f"[GUI] Failed to open live terminal: {e}")
+
+    def _open_training_graph_streamlit(self) -> None:
+        """Launch Streamlit 2 (Training Curves) on port 8502 and open in browser."""
+        import webbrowser
+
+        venv_streamlit = AGENT_EVAL_DIR / ".venv" / "bin" / "streamlit"
+        streamlit_bin = str(venv_streamlit) if venv_streamlit.is_file() else "streamlit"
+        script_path = REPO_ROOT / "dashboard" / "coordination_matrix.py"
+        try:
+            subprocess.Popen(
+                [streamlit_bin, "run", str(script_path), "--server.port", "8502", "--server.headless", "true"],
+                cwd=str(REPO_ROOT),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            webbrowser.open("http://localhost:8502")
+        except Exception as e:
+            print(f"[GUI] Failed to open Streamlit 2: {e}")
 
     def _toggle_pause_training(self) -> None:
         if not self.train_process or self.train_process.poll() is not None:
@@ -1920,6 +1947,8 @@ class OvercookedApp:
         elif self.train_view == "active":
             if self.btn_view_training_live.handle_event(event):
                 return
+            if self.btn_view_training_graph.handle_event(event):
+                return
             if self.btn_pause_training.handle_event(event):
                 return
             if self.btn_stop_training.handle_event(event):
@@ -2501,6 +2530,8 @@ class OvercookedApp:
             # Recipe Info Card on the bottom of the active menu
             active_info_y = min(374, self.window_height - 38 - 88 - 8)
             self._draw_recipe_info_card(sb_x, sb_w, active_info_y)
+            self.btn_view_training_graph.rect.y = active_info_y + 96
+            self.btn_view_training_graph.draw(self.window)
 
             self.btn_view_all_agents.draw(self.window)
 
