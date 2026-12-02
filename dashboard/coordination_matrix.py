@@ -241,7 +241,7 @@ def render_matrix(
 tab_labels = (
     ["Consolidated (Macro)", "Side-by-Side: fr vs ppo"]
     + [f"Layout: {lvl}" for lvl in selected_levels]
-    + ["Raw Data"]
+    + ["Training Curves", "Raw Data"]
 )
 tabs = st.tabs(tab_labels)
 
@@ -384,6 +384,79 @@ with tabs[-1]:
         file_name="filtered_matrix.csv",
         mime="text/csv",
     )
+
+# Training Curves Tab
+with tabs[-2]:
+    import re
+
+    st.subheader("Live & Baseline Training Curves (sparse_reward_mean)")
+    st.markdown(
+        "Select any training logs in `results/` to compare their learning curves against "
+        "**`ppo[new]`** and the **Overcooked devs' `ppo[self]`** baseline."
+    )
+
+    BUNDLED_SP_REF = {
+        "cramped_room": 230.6,
+        "asymmetric_advantages": 438.0,
+        "coordination_ring": 237.8,
+        "forced_coordination": 178.4,
+        "counter_circuit_o_1order": 160.8,
+        "all_layouts_padded": 249.12,
+    }
+
+    log_files = sorted(Path("results").glob("*training*.log")) + sorted(Path("results").glob("*multiseed*.log"))
+    log_map = {p.stem: p for p in log_files}
+
+    if not log_map:
+        st.info("No training logs found in `results/`.")
+    else:
+        default_logs = [k for k in ("ppo_new_training", "uc_fr_self_multiseed", "ppo_fr_self_multiseed") if k in log_map]
+        selected_logs = st.multiselect(
+            "Select Training Runs",
+            options=list(log_map.keys()),
+            default=default_logs or list(log_map.keys())[:2],
+        )
+        layout_choice = st.selectbox(
+            "Layout / Scope",
+            options=["cramped_room", "asymmetric_advantages", "coordination_ring", "forced_coordination", "counter_circuit_o_1order", "all_layouts_padded"],
+            index=0,
+        )
+
+        pat_layout = re.compile(r"\[([a-z0-9_]+)\s+(\d+)/\d+\].*?Reward:\s*([0-9.]+)")
+        pat_padded = re.compile(r"^\[(\d+)/\d+\].*?Reward:\s*([0-9.]+)")
+
+        fig, ax = plt.subplots(figsize=(10, 4.5))
+        plotted = False
+        for name in selected_logs:
+            xs, ys = [], []
+            for line in log_map[name].read_text(errors="ignore").splitlines():
+                m_lay = pat_layout.search(line)
+                if m_lay:
+                    lay, it, rew = m_lay.group(1), int(m_lay.group(2)), float(m_lay.group(3))
+                    if lay == layout_choice:
+                        xs.append(it)
+                        ys.append(rew)
+                else:
+                    m_pad = pat_padded.search(line.strip())
+                    if m_pad and layout_choice == "all_layouts_padded":
+                        xs.append(int(m_pad.group(1)))
+                        ys.append(float(m_pad.group(2)))
+            if xs:
+                ax.plot(xs, ys, label=name, linewidth=2)
+                plotted = True
+
+        ref_val = BUNDLED_SP_REF.get(layout_choice)
+        if ref_val is not None:
+            ax.axhline(ref_val, color="black", linestyle="--", linewidth=1.5, label=f"ppo[self] (Overcooked devs): {ref_val}")
+
+        ax.set_title(f"Training Curve — {layout_choice}")
+        ax.set_xlabel("Iteration")
+        ax.set_ylabel("sparse_reward_mean")
+        ax.grid(True, alpha=0.3)
+        if plotted or ref_val is not None:
+            ax.legend()
+        st.pyplot(fig)
+        plt.close(fig)
 
 # -----------------------------------------------------------------------------
 # Scientific Notes Expander
