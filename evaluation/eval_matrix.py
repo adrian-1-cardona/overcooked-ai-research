@@ -46,7 +46,7 @@ DEFAULT_LEVELS = [
     "counter_circuit_o_1order",
 ]
 DEFAULT_HORIZON = 400
-DEFAULT_K = 100
+DEFAULT_K = 1
 DEFAULT_OUTPUT = REPO_ROOT / "results" / "matrix.csv"
 
 
@@ -92,7 +92,7 @@ def parse_args() -> argparse.Namespace:
         "--episodes",
         type=int,
         default=DEFAULT_K,
-        help="Episodes per pairing and layout (default: 100; these are evaluation seeds, not training seeds).",
+        help="Episodes per pairing and layout (default: 1; these are evaluation seeds, not training seeds).",
     )
     parser.add_argument(
         "--horizon",

@@ -260,6 +260,18 @@ def load_trainer(path: Path) -> Any:
 
     files = resolve_checkpoint_files(path)
 
+    # Evaluation must never attach to the trainer's Ray cluster (including
+    # RAY_ADDRESS inherited from a shell), or reserve all of the host's CPUs.
+    # A unique directory also avoids sharing Ray's session metadata with training.
+    import ray
+    import tempfile
+    if not ray.is_initialized():
+        ray.init(
+            address="local", num_cpus=1, num_gpus=0,
+            include_dashboard=False, log_to_driver=False,
+            _temp_dir=tempfile.mkdtemp(prefix="oc-eval-"),
+        )
+
     # Gym 0.23's RNG reduction predates NumPy 1.26, which supplies an extra
     # constructor argument during deepcopy. RLlib deep-copies policy spaces
     # while rebuilding the checkpoint, so accept and ignore that new argument.
@@ -300,6 +312,16 @@ def load_trainer(path: Path) -> Any:
 
     params["training_params"]["num_workers"] = 0
     params["training_params"]["num_gpus"] = 0
+    params["training_params"]["num_cpus_for_driver"] = 1
+    params["training_params"]["num_envs_per_worker"] = 1
+    params["training_params"]["evaluation_num_workers"] = 0
+    params["training_params"]["evaluation_interval"] = None
+    params["training_params"]["tf_session_args"] = {
+        "intra_op_parallelism_threads": 1, "inter_op_parallelism_threads": 1,
+    }
+    params["training_params"]["local_tf_session_args"] = {
+        "intra_op_parallelism_threads": 1, "inter_op_parallelism_threads": 1,
+    }
     # The environment/checkpoints are upstream-owned and already validated;
     # skip Ray's deprecated NumPy-based environment checker during restoration.
     params["training_params"]["disable_env_checking"] = True

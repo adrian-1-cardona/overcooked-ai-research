@@ -13,6 +13,7 @@ Provides:
 from __future__ import annotations
 
 import csv
+from concurrent.futures import Future
 import json
 import os
 import signal
@@ -221,6 +222,7 @@ class OvercookedApp:
         self.env: OvercookedEnv | None = None
         self.visualizer: StateVisualizer | None = None
         self.agents: list[Any] = []
+        self.live_load_future: Future | None = None
         self.step_count = 0
         self.cumulative_score = 0.0
         self.recorded_rows: list[dict[str, Any]] = []
@@ -235,7 +237,7 @@ class OvercookedApp:
         self.active_mode = "live"
 
         # Matrix Benchmark State
-        self.matrix_k = 100
+        self.matrix_k = 1
         self.matrix_running = False
         self.matrix_done = False
         self.matrix_progress = 0.0
@@ -270,7 +272,7 @@ class OvercookedApp:
     @property
     def is_mid_run(self) -> bool:
         """Return True if simulation is actively running or paused."""
-        return self.state in (AppState.RUNNING, AppState.PAUSED)
+        return self.state in (AppState.RUNNING, AppState.PAUSED) or getattr(self, "live_load_future", None) is not None
 
     def _load_environment(self, layout_name: str) -> None:
         """Load or reload the Overcooked environment and calculate optimal high-res tile size.
@@ -421,7 +423,7 @@ class OvercookedApp:
         agent_opts = self._get_matrix_agent_options()
         for aid, _ in agent_opts:
             if aid not in self.matrix_agents:
-                self.matrix_agents[aid] = (aid != "random")
+                self.matrix_agents[aid] = False
 
         # Clean up deleted agents
         existing_aids = {aid for aid, _ in agent_opts}
@@ -439,7 +441,7 @@ class OvercookedApp:
             cb = UICheckbox(
                 (sb_x, curr_y, sb_w, cb_h),
                 short_label,
-                checked=self.matrix_agents.get(aid, True),
+                checked=self.matrix_agents.get(aid, False),
                 on_change=lambda v, key=aid: self._toggle_matrix_agent(key, v),
             )
             self.matrix_agent_checkboxes[aid] = cb
@@ -1152,6 +1154,7 @@ class OvercookedApp:
                         # Sync kitchen environment preview to current layout being trained
                         if (
                             self.active_mode == "train"
+                            and not self.is_mid_run
                             and self.train_current_layout
                             and self.train_current_layout != self.current_layout
                         ):
@@ -1355,13 +1358,47 @@ class OvercookedApp:
 
     def handle_run_or_restart_click(self) -> None:
         """Handle primary run button click."""
+        if getattr(self, "live_load_future", None) is not None:
+            return
         if self.is_mid_run:
             self.reset_to_setup()
         else:
-            self.start_game()
+            self._start_live_loading()
+
+    def _start_live_loading(self) -> None:
+        """Load policies without blocking event handling or training progress."""
+        if getattr(self, "live_load_future", None) is not None:
+            return
+        future = Future()
+        self.live_load_future = future
+        names = (self.selected_agent_0_type, self.selected_agent_1_type)
+        mdp, layout = self.mdp, self.current_layout
+        self.status_message = "Loading selected agents..."
+
+        def load():
+            try:
+                future.set_result(tuple(create_agent(name, seat, mdp, layout)
+                                        for seat, name in enumerate(names)))
+            except Exception as exc:
+                future.set_exception(exc)
+
+        threading.Thread(target=load, daemon=True).start()
+
+    def _poll_live_loading(self) -> None:
+        future = getattr(self, "live_load_future", None)
+        if future is None or not future.done() or self.active_mode != "live":
+            return
+        self.live_load_future = None
+        try:
+            self.start_game(_loaded_agents=future.result())
+        except Exception as exc:
+            self.status_message = f"Failed to load agents: {exc}"
+            self.warning_message = self.status_message
 
     def reset_to_setup(self) -> None:
         """Reset the current simulation and return to SETUP state so user can choose different agents and layouts."""
+        if getattr(self, "live_load_future", None) is not None:
+            return
         self._load_environment(self.current_layout)
         self.state = AppState.SETUP
         self.status_message = "Ready. Select agents & layout, then click RUN!"
@@ -1369,7 +1406,7 @@ class OvercookedApp:
         self.btn_view_graph.is_visible = False
         print("[GUI] Reset to SETUP mode.")
 
-    def start_game(self) -> None:
+    def start_game(self, _loaded_agents=None) -> None:
         """Start simulation episode with the selected agents and layout."""
         if self.mdp is None or self.env is None:
             return
@@ -1399,8 +1436,11 @@ class OvercookedApp:
             self.history.append((copy.deepcopy(self.env.state), 0, 0.0, []))
 
             # Instantiate agents
-            a0, warn0 = create_agent(self.selected_agent_0_type, 0, self.mdp, self.current_layout)
-            a1, warn1 = create_agent(self.selected_agent_1_type, 1, self.mdp, self.current_layout)
+            if _loaded_agents is None:
+                a0, warn0 = create_agent(self.selected_agent_0_type, 0, self.mdp, self.current_layout)
+                a1, warn1 = create_agent(self.selected_agent_1_type, 1, self.mdp, self.current_layout)
+            else:
+                (a0, warn0), (a1, warn1) = _loaded_agents
             self.agents = [a0, a1]
 
             warnings = [w for w in (warn0, warn1) if w]
@@ -1436,6 +1476,8 @@ class OvercookedApp:
 
     def step_forward(self) -> None:
         """Advance simulation by exactly one step (useful when paused)."""
+        if getattr(self, "live_load_future", None) is not None:
+            return
         if self.state == AppState.SETUP:
             self.start_game()
             self.state = AppState.PAUSED
@@ -1586,7 +1628,7 @@ class OvercookedApp:
             "--levels", *levels,
             "-k", str(k),
             "--horizon", "400",
-            "--workers", str(min(5, len(levels))),
+            "--workers", "1",
         ]
 
         try:
@@ -1597,6 +1639,9 @@ class OvercookedApp:
                 text=True,
                 bufsize=1,
                 cwd=str(REPO_ROOT),
+                env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+                     "MKL_NUM_THREADS": "1", "TF_NUM_INTRAOP_THREADS": "1",
+                     "TF_NUM_INTEROP_THREADS": "1", "CUDA_VISIBLE_DEVICES": ""},
             )
             self.matrix_proc = proc
 
@@ -1773,7 +1818,8 @@ class OvercookedApp:
                 self.window = pygame.display.set_mode(
                     (self.window_width, self.window_height), pygame.RESIZABLE
                 )
-                self._load_environment(self.current_layout)
+                if not self.is_mid_run:
+                    self._load_environment(self.current_layout)
                 self._setup_widgets()
 
             elif event.type == pygame.KEYDOWN:
@@ -1786,10 +1832,7 @@ class OvercookedApp:
                         self.toggle_pause()
 
                     elif event.key == pygame.K_r:
-                        if self.is_mid_run or self.state == AppState.DONE:
-                            self.reset_to_setup()
-                        else:
-                            self.start_game()
+                        self.handle_run_or_restart_click()
 
                     # Global FPS adjustment keys (+/- or =/_)
                     elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
@@ -2637,8 +2680,9 @@ class OvercookedApp:
             while self.running:
                 dt = min(self.clock.tick(60) / 1000.0, 0.2)
                 self._poll_training_progress()
+                self._poll_live_loading()
                 self.handle_events()
-                if self.state == AppState.RUNNING:
+                if self.state == AppState.RUNNING and self.active_mode == "live":
                     sim_accumulator += dt
                     sim_step_interval = 1.0 / max(1, self.fps)
                     while sim_accumulator >= sim_step_interval:
