@@ -467,8 +467,11 @@ class UICheckbox:
         self.checked = checked
         self.on_change = on_change
         self.is_hovered = False
+        self.is_enabled = True
 
     def handle_event(self, event: pygame.event.Event) -> bool:
+        if not self.is_enabled:
+            return False
         if event.type == pygame.MOUSEMOTION:
             self.is_hovered = self.rect.collidepoint(event.pos)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -494,7 +497,7 @@ class UICheckbox:
             pygame.draw.rect(surface, (0, 0, 0), pip_rect)
 
         font = FontManager.get_font(12, bold=self.checked)
-        txt_color = TEXT_PRIMARY if self.checked else TEXT_SECONDARY
+        txt_color = TEXT_MUTED if not self.is_enabled else (TEXT_PRIMARY if self.checked else TEXT_SECONDARY)
         txt_surf = font.render(self.text, True, txt_color)
         surface.blit(txt_surf, (box_rect.right + 10, self.rect.y + (self.rect.height - txt_surf.get_height()) // 2))
 

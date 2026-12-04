@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from gui.model_catalog import seed_display_name
 import os
 import sys
 import warnings
@@ -550,7 +551,7 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
 def get_custom_trained_agents() -> list[tuple[str, str]]:
     """Scan models/, results/, and AgentDatabase for custom trained agent checkpoints."""
     from gui.agent_database import AgentDatabase, _is_agent_checkpoint_dir
-    records = AgentDatabase.load()
+    records = AgentDatabase.load(sync=False)
 
     seen_paths: set[str] = set()
     candidate_paths: list[Path] = []
@@ -610,7 +611,9 @@ def get_custom_trained_agents() -> list[tuple[str, str]]:
         if has_multi_layouts:
             is_all_layouts = True
 
-        if name in ("ppo_padded_all", "ppo_padded", "padded_all"):
+        if seed_display_name(p):
+            label = seed_display_name(p)
+        elif name in ("ppo_padded_all", "ppo_padded", "padded_all"):
             label = "UC"
         elif name == "ppo_new_self_matched":
             label = "ppo[new]"
@@ -636,5 +639,5 @@ def get_custom_trained_agents() -> list[tuple[str, str]]:
         else:
             label = f"ppo[{name}]"
         results.append((label, f"custom:{resolved}"))
-    return results
+    return sorted(results, key=lambda item: item[0].lower())
 

@@ -9,6 +9,7 @@ Visualizes:
 5. Clean Publication-Grade Agent Nomenclature (PPO[self], PPO[greedy], Greedy).
 """
 
+from gui.model_catalog import seed_display_name
 from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
@@ -42,7 +43,7 @@ REVERSE_DISPLAY_MAP = {v: k for k, v in DISPLAY_NAME_MAP.items()}
 
 
 def get_display_name(raw_name: str) -> str:
-    return DISPLAY_NAME_MAP.get(raw_name, raw_name)
+    return seed_display_name(str(raw_name).removeprefix("custom:")) or DISPLAY_NAME_MAP.get(raw_name, raw_name)
 
 
 st.title("Overcooked-AI Coordination Matrix Dashboard")

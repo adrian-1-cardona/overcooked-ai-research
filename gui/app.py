@@ -94,6 +94,7 @@ from gui.agent_manager import (
     get_custom_trained_agents,
     evict_trainer_cache,
 )
+from gui.model_catalog import seed_display_name, training_block_reason
 from gui.agent_database import AgentDatabase
 from overcooked_ai_py.agents.benchmarking import AgentEvaluator
 from overcooked_ai_py.mdp.actions import Action, Direction
@@ -325,7 +326,7 @@ class OvercookedApp:
         custom = get_custom_trained_agents()
         existing_vals = {val for _, val in custom}
         try:
-            records = AgentDatabase.load()
+            records = AgentDatabase.load(sync=False)
             for r in records:
                 ckpt = r.get("checkpoint_path")
                 if ckpt:
@@ -335,7 +336,9 @@ class OvercookedApp:
                         layout = r.get("layout", "")
                         map_tag = " (All Maps)" if layout in ("all_layouts", "all_maps") else ""
                         ckpt_name = Path(ckpt).name
-                        if ckpt_name == "ppo_new_self_matched":
+                        if seed_display_name(ckpt):
+                            label = seed_display_name(ckpt)
+                        elif ckpt_name == "ppo_new_self_matched":
                             label = "ppo[new]"
                         elif ckpt_name == "ppo_new_self":
                             label = "ppo[new] (legacy)"
@@ -353,6 +356,8 @@ class OvercookedApp:
         except Exception:
             pass
 
+        custom = [(label, val) for label, val in custom
+                  if not training_block_reason(val.removeprefix("custom:"))]
         return [
             ("Human (Keyboard)", "human"),
             (BUNDLED_PPO_LABEL, "ppo"),
@@ -391,22 +396,28 @@ class OvercookedApp:
         ]
         seen = {"ppo_sp", "greedy", "random"}
 
+        self.matrix_agent_paths = {}
         # Discover all trained custom agents
         custom_agents = get_custom_trained_agents()
         for label, val in custom_agents:
             target_path = Path(val.split("custom:", 1)[1])
             agent_id = target_path.name
+            self.matrix_agent_paths[agent_id] = target_path
             if agent_id not in seen:
                 options.append((agent_id, label))
                 seen.add(agent_id)
 
         try:
-            records = AgentDatabase.load()
+            records = AgentDatabase.load(sync=False)
             for r in records:
                 aid = r.get("id") or r.get("name")
+                ckpt = r.get("checkpoint_path")
+                if not ckpt or not Path(ckpt).exists() or Path(ckpt).name in seen:
+                    continue
                 if aid and aid not in seen:
                     name = r.get("name", aid)
-                    options.append((aid, f"PPO ({name})"))
+                    self.matrix_agent_paths[aid] = Path(ckpt)
+                    options.append((aid, seed_display_name(ckpt) or f"PPO ({name})"))
                     seen.add(aid)
         except Exception:
             pass
@@ -432,9 +443,17 @@ class OvercookedApp:
                 self.matrix_agents.pop(k, None)
 
         self.matrix_agent_checkboxes = {}
-        curr_y = 88 + 20
+        rows = max(2, (getattr(self, "window_height", 800) - 450) // 26)
+        self.matrix_scroll_max = max(0, len(agent_opts) - rows)
+        self.matrix_scroll_offset = min(self.matrix_scroll_max, max(0, getattr(self, "matrix_scroll_offset", 0)))
+        self.matrix_agents_viewport = pygame.Rect(sb_x, 108, sb_w, min(rows, len(agent_opts)) * 26)
+        curr_y = 108 - self.matrix_scroll_offset * 26
 
         for aid, label in agent_opts:
+            reason = self._matrix_agent_block_reason(aid)
+            if reason:
+                self.matrix_agents[aid] = False
+                label += f" ({reason})"
             short_label = label
             if len(short_label) > 28:
                 short_label = short_label[:26] + ".."
@@ -444,9 +463,11 @@ class OvercookedApp:
                 checked=self.matrix_agents.get(aid, False),
                 on_change=lambda v, key=aid: self._toggle_matrix_agent(key, v),
             )
+            cb.is_enabled = reason is None
             self.matrix_agent_checkboxes[aid] = cb
             curr_y += 26
 
+        curr_y = self.matrix_agents_viewport.bottom
         self.cb_ppo = self.matrix_agent_checkboxes.get("ppo_sp")
         self.cb_greedy = self.matrix_agent_checkboxes.get("greedy")
         self.cb_random = self.matrix_agent_checkboxes.get("random")
@@ -1277,8 +1298,8 @@ class OvercookedApp:
             self.dropdown_agent_0.selected_value = selected
         self.selected_agent_1_type = "greedy"
         self.dropdown_agent_1.selected_value = "greedy"
-        self.reset_simulation()
-        self.start_or_resume()
+        self.reset_to_setup()
+        self._start_live_loading()
 
     def _view_trained_agent_matrix(self) -> None:
         self._refresh_agent_options()
@@ -1372,6 +1393,12 @@ class OvercookedApp:
         future = Future()
         self.live_load_future = future
         names = (self.selected_agent_0_type, self.selected_agent_1_type)
+        for name in names:
+            path = name.removeprefix("custom:") if name.startswith("custom:") else REPO_ROOT / "models" / name
+            if training_block_reason(path):
+                self.live_load_future = None
+                self.status_message = "Selected agent is still training. Choose a completed run."
+                return
         mdp, layout = self.mdp, self.current_layout
         self.status_message = "Loading selected agents..."
 
@@ -1410,6 +1437,11 @@ class OvercookedApp:
         """Start simulation episode with the selected agents and layout."""
         if self.mdp is None or self.env is None:
             return
+        for name in (self.selected_agent_0_type, self.selected_agent_1_type):
+            path = name.removeprefix("custom:") if name.startswith("custom:") else REPO_ROOT / "models" / name
+            if training_block_reason(path):
+                self.status_message = "Selected agent is still training. Choose a completed run."
+                return
 
         print(f"[GUI] Starting episode on {self.current_layout} (Agent 0: {self.selected_agent_0_type}, Agent 1: {self.selected_agent_1_type})")
         if (
@@ -1480,6 +1512,8 @@ class OvercookedApp:
             return
         if self.state == AppState.SETUP:
             self.start_game()
+            if self.state != AppState.RUNNING:
+                return
             self.state = AppState.PAUSED
 
         if self.state != AppState.PAUSED:
@@ -1577,8 +1611,12 @@ class OvercookedApp:
                 except Exception:
                     pass
 
+    def _matrix_agent_block_reason(self, key: str) -> str | None:
+        path = getattr(self, "matrix_agent_paths", {}).get(key)
+        return training_block_reason(path) if path else None
+
     def _toggle_matrix_agent(self, key: str, val: bool) -> None:
-        self.matrix_agents[key] = val
+        self.matrix_agents[key] = val and self._matrix_agent_block_reason(key) is None
 
     def _toggle_matrix_level(self, key: str, val: bool) -> None:
         self.matrix_levels[key] = val
@@ -1594,6 +1632,10 @@ class OvercookedApp:
             return
         selected_agents = [k for k, v in self.matrix_agents.items() if v]
         selected_levels = [k for k, v in self.matrix_levels.items() if v]
+        blocked = [k for k in selected_agents if self._matrix_agent_block_reason(k)]
+        if blocked:
+            self.matrix_status = "Still training: " + ", ".join(blocked)
+            return
         if not selected_agents:
             self.matrix_status = "Select at least 1 agent!"
             return
@@ -1942,9 +1984,14 @@ class OvercookedApp:
 
             elif self.active_mode == "matrix":
                 if not self.matrix_running:
+                    viewport = self.matrix_agents_viewport
+                    if event.type == pygame.MOUSEWHEEL and viewport.collidepoint(pygame.mouse.get_pos()):
+                        self.matrix_scroll_offset -= event.y
+                        self._refresh_matrix_widgets()
+                        continue
                     if hasattr(self, "matrix_agent_checkboxes"):
                         for cb in self.matrix_agent_checkboxes.values():
-                            if cb is not None:
+                            if cb is not None and viewport.contains(cb.rect):
                                 cb.handle_event(event)
                     if hasattr(self, "matrix_level_checkboxes"):
                         for cb in self.matrix_level_checkboxes.values():
@@ -2338,11 +2385,14 @@ class OvercookedApp:
             f_sec = FontManager.get_font(12, bold=True)
 
             # Agents Section
-            self.window.blit(f_sec.render("AGENTS TO BENCHMARK", True, TEXT_PRIMARY), (sb_x, 88))
-            if hasattr(self, "matrix_agent_checkboxes"):
-                for cb in self.matrix_agent_checkboxes.values():
-                    if cb is not None:
-                        cb.draw(self.window)
+            heading = "AGENTS TO BENCHMARK" + (" (scroll)" if self.matrix_scroll_max else "")
+            self.window.blit(f_sec.render(heading, True, TEXT_PRIMARY), (sb_x, 88))
+            old_clip = self.window.get_clip()
+            self.window.set_clip(self.matrix_agents_viewport)
+            for cb in self.matrix_agent_checkboxes.values():
+                if self.matrix_agents_viewport.contains(cb.rect):
+                    cb.draw(self.window)
+            self.window.set_clip(old_clip)
 
             # Levels Section
             levels_y = getattr(self, "matrix_levels_header_y", 188)
@@ -2653,7 +2703,7 @@ class OvercookedApp:
                     ry = table_y + 25 + i * 24
                     pygame.draw.line(self.window, (230, 233, 238), (sb_x, ry + 23), (sb_x + sb_w, ry + 23), width=1)
 
-                    name_txt = r.get("name", "agent")
+                    name_txt = seed_display_name(r.get("checkpoint_path", "")) or r.get("name", "agent")
                     if len(name_txt) > 10:
                         name_txt = name_txt[:9] + ".."
                     self.window.blit(f_td.render(name_txt, True, TEXT_PRIMARY), (col_x1, ry + 5))

@@ -54,9 +54,10 @@ class AgentDatabase:
     """Manages persistence, search, and deletion of custom trained Overcooked agents."""
 
     @classmethod
-    def load(cls) -> list[dict[str, Any]]:
-        """Load all registered agents, syncing with existing directories in models/."""
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    def load(cls, *, sync: bool = True) -> list[dict[str, Any]]:
+        """Read the registry; optionally sync discoveries back to disk."""
+        if sync:
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
         records: list[dict[str, Any]] = []
 
         if REGISTRY_FILE.is_file():
@@ -67,6 +68,9 @@ class AgentDatabase:
                         records = data
             except Exception:
                 records = []
+
+        if not sync:
+            return records
 
         # Clean up records whose paths no longer exist on disk or are not valid agent dirs
         valid_records: list[dict[str, Any]] = []
