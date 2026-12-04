@@ -269,7 +269,9 @@ def load_trainer(path: Path) -> Any:
         ray.init(
             address="local", num_cpus=1, num_gpus=0,
             include_dashboard=False, log_to_driver=False,
-            _temp_dir=tempfile.mkdtemp(prefix="oc-eval-"),
+            # macOS limits Unix socket paths to 103 bytes. Its default
+            # /var/folders/... temporary root leaves no room for Ray's sockets.
+            _temp_dir=tempfile.mkdtemp(prefix="oc-eval-", dir="/tmp"),
         )
 
     # Gym 0.23's RNG reduction predates NumPy 1.26, which supplies an extra

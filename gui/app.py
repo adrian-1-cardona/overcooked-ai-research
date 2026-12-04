@@ -1673,7 +1673,9 @@ class OvercookedApp:
             "--workers", "1",
         ]
 
+        log_path = REPO_ROOT / "results" / "matrix_latest.log"
         try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -1687,22 +1689,24 @@ class OvercookedApp:
             )
             self.matrix_proc = proc
 
-            if proc.stdout:
-                for line in iter(proc.stdout.readline, ""):
-                    line_clean = line.strip()
-                    if "[" in line_clean and "/" in line_clean and "]" in line_clean:
-                        self.matrix_status = line_clean
-                        try:
-                            bracket = line_clean.split("[")[1].split("]")[0]
-                            c, t = bracket.split("/")
-                            self.matrix_progress = min(1.0, max(0.0, float(c) / float(t)))
-                        except Exception:
-                            pass
-                proc.stdout.close()
+            with log_path.open("w", encoding="utf-8", buffering=1) as log:
+                if proc.stdout:
+                    for line in iter(proc.stdout.readline, ""):
+                        log.write(line)
+                        line_clean = line.strip()
+                        if "[" in line_clean and "/" in line_clean and "]" in line_clean:
+                            self.matrix_status = line_clean
+                            try:
+                                bracket = line_clean.split("[")[1].split("]")[0]
+                                c, t = bracket.split("/")
+                                self.matrix_progress = min(1.0, max(0.0, float(c) / float(t)))
+                            except Exception:
+                                pass
+                    proc.stdout.close()
 
             result = proc.wait()
             if result:
-                raise RuntimeError(f"Benchmark failed (exit {result}); check the training/evaluation output.")
+                raise RuntimeError(f"Exit {result}. Details: results/matrix_latest.log")
             self.matrix_running = False
             self.matrix_done = True
             self.matrix_progress = 1.0
