@@ -156,11 +156,23 @@ def build_trainer(
     frame_stack: int | None = None,
     profile: str = "auto",
     reward_shaping_horizon: int = 5_000_000,
+    research_options: dict[str, Any] | None = None,
 ) -> tuple[PPOTrainer, dict[str, Any]]:
     """Build and configure the PPOTrainer with the requested partner recipe."""
     partner_type, partner_prob = resolve_recipe_partner(recipe, partner_type, partner_prob)
     profile = resolve_profile(profile, recipe, partner_type, partner_prob, frame_stack)
     save_path = Path(out_dir) if out_dir else REPO_ROOT / "models" / f"{recipe}_{layout_name}"
+    if research_options and profile != "custom":
+        raise ValueError("Research controls require an explicit custom profile")
+    if research_options:
+        allowed = {"training_layouts", "pad_single_layout", "repeat_current_frame"}
+        if set(research_options) - allowed:
+            raise ValueError("Unknown research option")
+        kitchens = research_options.get("training_layouts", [layout_name])
+        if not kitchens or len(kitchens) != len(set(kitchens)) or set(kitchens) - set(BENCHMARK_LAYOUTS):
+            raise ValueError("Invalid training kitchens")
+        if research_options.get("repeat_current_frame") and frame_stack != 4:
+            raise ValueError("Repeated-current-frame control requires four frames")
     if profile == "bundled_sp":
         params, manifest, budget = bundled_run(
             layout_name, num_workers=num_workers, seed=seed, use_lstm=use_lstm,
@@ -206,6 +218,9 @@ def build_trainer(
         "frame_stack": frame_stack,
     }
 
+    if research_options:
+        env_config.update(research_options)
+
     def env_creator(cfg: dict[str, Any]) -> OvercookedPartnerMultiAgent:
         layout = cfg.get("layout_name", layout_name)
         prob = cfg.get("partner_prob", partner_prob)
@@ -214,16 +229,23 @@ def build_trainer(
         if layout in ("all_layouts_padded", "all_padded", "padded_all"):
             from training.env_wrapper import create_padded_multi_layout_env
             return create_padded_multi_layout_env(
+                layout_names=cfg.get("training_layouts"),
+                repeat_current_frame=cfg.get("repeat_current_frame", False),
                 horizon=cfg.get("horizon", 400),
                 partner_type=ptype,
                 partner_prob=prob,
                 frame_stack=k,
                 reward_shaping_horizon=reward_shaping_horizon,
             )
-        mdp = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
+        if cfg.get("pad_single_layout", False):
+            from training.padded_layouts import get_padded_mdp
+            mdp = get_padded_mdp(layout)
+        else:
+            mdp = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
         base_env = OvercookedEnv.from_mdp(mdp, horizon=cfg.get("horizon", 400))
         return OvercookedPartnerMultiAgent(
             base_env=base_env,
+            repeat_current_frame=cfg.get("repeat_current_frame", False),
             reward_shaping_factor=1.0,
             reward_shaping_horizon=reward_shaping_horizon,
             use_phi=False,

@@ -67,10 +67,12 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         partner_prob: float = 1.0,
         frame_stack: int = FRAME_STACK_SIZE,
         bc_layout_names: list[str] | None = None,
+        repeat_current_frame: bool = False,
     ) -> None:
         self.partner_type = partner_type
         self.partner_prob = partner_prob
         self.frame_stack = frame_stack
+        self.repeat_current_frame = repeat_current_frame
         self.bc_layout_names = list(bc_layout_names or [])
         self._bc_layout_by_terrain = {}
         self._bc_envs = {}
@@ -251,7 +253,11 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         obs, rewards, dones, infos = super().step(action_dict)
         if getattr(self, "frame_stack", FRAME_STACK_SIZE) > 1:
             for agent_id, frames in self._ppo_frame_buffers.items():
-                frames.append(obs[agent_id])
+                if self.repeat_current_frame:
+                    frames.clear()
+                    frames.extend([obs[agent_id]] * self.frame_stack)
+                else:
+                    frames.append(obs[agent_id])
                 # Oldest to newest; only PPO observations contain temporal history.
                 obs[agent_id] = np.concatenate(frames, axis=-1)
         self._update_worker_context()
@@ -266,6 +272,7 @@ def create_padded_multi_layout_env(
     frame_stack: int = FRAME_STACK_SIZE,
     reward_shaping_factor: float = 1.0,
     reward_shaping_horizon: float = 5000000,
+    repeat_current_frame: bool = False,
 ) -> OvercookedPartnerMultiAgent:
     """Create an OvercookedPartnerMultiAgent environment that samples a padded 9x5 layout on reset."""
     import random
@@ -275,6 +282,8 @@ def create_padded_multi_layout_env(
     if layout_names is None:
         layout_names = list(PADDED_LAYOUT_GRIDS.keys())
 
+    if not layout_names or len(set(layout_names)) != len(layout_names):
+        raise ValueError("Choose a nonempty, unique set of training kitchens")
     padded_mdps = [get_padded_mdp(name) for name in layout_names]
 
     def mdp_gen(_info: Any = None) -> Any:
@@ -294,5 +303,6 @@ def create_padded_multi_layout_env(
         partner_prob=partner_prob,
         frame_stack=frame_stack,
         bc_layout_names=layout_names if partner_type == "bc" else None,
+        repeat_current_frame=repeat_current_frame,
     )
 

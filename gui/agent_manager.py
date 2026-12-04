@@ -433,6 +433,19 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
                 return _create_fallback_greedy_agent(mdp, agent_index), warning
 
             try:
+                selection_file = active_model_dir / "selection.json"
+                if selection_file.is_file():
+                    from evaluation.checkpoint_selection import checkpoint_source
+                    selection = json.loads(selection_file.read_text())
+                    if not selection.get("frozen"):
+                        raise ValueError("Research checkpoint selection is not frozen")
+                    chosen = selection["selected"]["checkpoint"]
+                    chosen_path = Path(chosen["path"]).resolve()
+                    if not chosen_path.is_relative_to(active_model_dir.resolve()):
+                        raise ValueError("Selected checkpoint is outside this model directory")
+                    if checkpoint_source(chosen_path) != chosen:
+                        raise ValueError("Selected checkpoint weights changed")
+                    ckpt_files = [chosen_path]
                 with suppress_c_stderr():
                     from training.checkpoint_policy import load_checkpoint_policy, agent_from_policy
 

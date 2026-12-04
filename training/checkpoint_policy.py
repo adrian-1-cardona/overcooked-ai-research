@@ -86,7 +86,10 @@ def agent_from_policy(policy, seat, env):
     else:
         featurize_fn = base_featurize
 
-    agent = classes[channels](policy, seat, featurize_fn)
+    options = {}
+    if channels == 104:
+        options["repeat_current_frame"] = getattr(policy, "config", {}).get("env_config", {}).get("repeat_current_frame", False)
+    agent = classes[channels](policy, seat, featurize_fn, **options)
     agent.reset()
     agent.set_agent_index(seat)
     agent.set_mdp(env.mdp)

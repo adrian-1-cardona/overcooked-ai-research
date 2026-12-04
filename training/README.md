@@ -340,3 +340,15 @@ automatic cooking, which prevents starting smaller soups. The report distinguish
 rewarded soups from total delivery events and includes per-seat pickup, potting
 and delivery counts. Historical evaluations with manual cooking could serve
 smaller soups for zero reward and must be regenerated for this protocol.
+
+## December 4 research workflow (BC cancelled)
+
+The earlier UC+BC queue is currently cancelled and disabled. Installing it again
+is an explicit future action, not part of the current research workflow.
+
+For corrected per-seed curves, frozen checkpoint selection, optional early
+stopping, matched frame-count protocols, padding controls, leave-one-kitchen-out
+training and resumable cross-play reporting, see
+[`docs/uc_research_notes.md`](../docs/uc_research_notes.md).
+Creating/validating the plans in `configs/research/` starts no jobs. The existing
+PPO pilot retains its settings and full training budget.

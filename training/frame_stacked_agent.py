@@ -14,7 +14,8 @@ from training.env_wrapper import FRAME_STACK_SIZE
 class FrameStackedRlLibAgent(RlLibAgent):
     """Give a trained PPO policy the same four-frame history used in training."""
 
-    def __init__(self, policy: Any, agent_index: int, featurize_fn: Callable) -> None:
+    def __init__(self, policy: Any, agent_index: int, featurize_fn: Callable, repeat_current_frame: bool = False) -> None:
+        self.repeat_current_frame = repeat_current_frame
         self._single_frame_encoding = featurize_fn
         super().__init__(policy, agent_index, self._stack_frames)
         self.reset()
@@ -34,6 +35,8 @@ class FrameStackedRlLibAgent(RlLibAgent):
         observations = self._single_frame_encoding(state)
         for frames, observation in zip(self._frames, observations):
             frame = np.asarray(observation, dtype=np.float32)
+            if self.repeat_current_frame:
+                frames.clear()
             if not frames:
                 frames.extend([frame] * FRAME_STACK_SIZE)
             else:

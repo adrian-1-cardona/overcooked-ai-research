@@ -1,0 +1,328 @@
+{
+  "schema": 1,
+  "learning": {
+    "lr": 0.000163,
+    "gamma": 0.964,
+    "lambda": 0.6,
+    "clip_param": 0.132,
+    "vf_loss_coeff": 0.01,
+    "kl_coeff": 0.2,
+    "grad_clip": 0.25,
+    "num_sgd_iter": 8,
+    "rollout_fragment_length": 400,
+    "entropy_coeff_schedule": [
+      [
+        0,
+        0.2
+      ],
+      [
+        300000,
+        0.1
+      ]
+    ]
+  },
+  "source_sha256": {
+    "training/train_agent.py": "279da338a66535b2896368666a2cbd89c61af7148f2a25b69be3f2b58f43f9b3",
+    "training/env_wrapper.py": "4387aa2f7f54122a2807899beb2be07aaf0a226979e050fe5bf552f9ee5af5e8",
+    "training/frame_stacked_agent.py": "4b1dc49888713a9fe932b02b8f7658b1c26b250c151a25099536277cf09dd9aa",
+    "training/checkpoint_policy.py": "4cccc8b3c87194d1ce0e11354b73a49426ef45d95701d77d30caa4fdb3d45c45",
+    "training/research_runner.py": "b2f06a6124d96e1352903911e0c97aed3e270573fbdf6c59bc934f609b8e7b24",
+    "evaluation/checkpoint_selection.py": "53ad9a95b5a0b9045d3b79b31790592de5d6f7fa8c3f9339e0f936411e579d20",
+    "external/overcooked_ai/src/human_aware_rl/rllib/rllib.py": "108029713e600e08aec10e8def8dcaecd34c0f1d2c840ad8bfa30856e0811187"
+  },
+  "suite": "transfer",
+  "status": "planned_not_started",
+  "jobs": [
+    {
+      "id": "transfer:holdout_cramped_room:s0:cramped_room",
+      "condition": "holdout_cramped_room",
+      "seed": 0,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "asymmetric_advantages",
+        "coordination_ring",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "cramped_room"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_cramped_room_seed0",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_asymmetric_advantages:s0:asymmetric_advantages",
+      "condition": "holdout_asymmetric_advantages",
+      "seed": 0,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "coordination_ring",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "asymmetric_advantages"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_asymmetric_advantages_seed0",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_coordination_ring:s0:coordination_ring",
+      "condition": "holdout_coordination_ring",
+      "seed": 0,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "coordination_ring"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_coordination_ring_seed0",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_forced_coordination:s0:forced_coordination",
+      "condition": "holdout_forced_coordination",
+      "seed": 0,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "coordination_ring",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "forced_coordination"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_forced_coordination_seed0",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_counter_circuit_o_1order:s0:counter_circuit_o_1order",
+      "condition": "holdout_counter_circuit_o_1order",
+      "seed": 0,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "coordination_ring",
+        "forced_coordination"
+      ],
+      "test_layouts": [
+        "counter_circuit_o_1order"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_counter_circuit_o_1order_seed0",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_cramped_room:s1:cramped_room",
+      "condition": "holdout_cramped_room",
+      "seed": 1,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "asymmetric_advantages",
+        "coordination_ring",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "cramped_room"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_cramped_room_seed1",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_asymmetric_advantages:s1:asymmetric_advantages",
+      "condition": "holdout_asymmetric_advantages",
+      "seed": 1,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "coordination_ring",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "asymmetric_advantages"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_asymmetric_advantages_seed1",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_coordination_ring:s1:coordination_ring",
+      "condition": "holdout_coordination_ring",
+      "seed": 1,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "forced_coordination",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "coordination_ring"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_coordination_ring_seed1",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_forced_coordination:s1:forced_coordination",
+      "condition": "holdout_forced_coordination",
+      "seed": 1,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "coordination_ring",
+        "counter_circuit_o_1order"
+      ],
+      "test_layouts": [
+        "forced_coordination"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_forced_coordination_seed1",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    },
+    {
+      "id": "transfer:holdout_counter_circuit_o_1order:s1:counter_circuit_o_1order",
+      "condition": "holdout_counter_circuit_o_1order",
+      "seed": 1,
+      "frame_stack": 4,
+      "repeat_current_frame": false,
+      "layout": "all_layouts_padded",
+      "training_layouts": [
+        "cramped_room",
+        "asymmetric_advantages",
+        "coordination_ring",
+        "forced_coordination"
+      ],
+      "test_layouts": [
+        "counter_circuit_o_1order"
+      ],
+      "pad_single_layout": false,
+      "out_dir": "models/ppo_transfer_holdout_counter_circuit_o_1order_seed1",
+      "iterations": 650,
+      "train_batch_size": 12800,
+      "sgd_minibatch_size": 2000,
+      "num_workers": 4,
+      "profile": "custom",
+      "partner_type": "ppo",
+      "partner_prob": 0.0,
+      "use_lstm": false
+    }
+  ],
+  "evaluation": {
+    "validation_seed": 100000,
+    "test_seed": 300000,
+    "seed_stride": 37,
+    "validation_episodes": 50,
+    "test_episodes": 100,
+    "horizon": 400
+  },
+  "selection": {
+    "interval": 50,
+    "min_delta": 2.0,
+    "patience": 4,
+    "min_iterations": 200,
+    "early_stopping": false,
+    "metric": "macro_validation_sparse_return"
+  },
+  "notes": [
+    "Stopping thresholds are proposed pilot settings, not a paper-derived guarantee.",
+    "BC is excluded. Existing pilots are not silently imported into these new experiments.",
+    "One frame changes parameter count; repeat4 is the matched-input history control."
+  ]
+}
