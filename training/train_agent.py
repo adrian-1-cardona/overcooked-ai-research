@@ -54,6 +54,11 @@ for p in (REPO_ROOT, AGENT_EVAL_DIR, EXTERNAL_OVERCOOKED):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+# Ray defaults rollout workers to nice=15, which macOS treats as background
+# work. Start future workers at normal priority without changing the learning
+# recipe or requiring a restart of an already-running trainer. Honor overrides.
+os.environ.setdefault("RAY_worker_niceness", "0")
+
 os.environ.setdefault("TF_USE_LEGACY_KERAS", "1")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 os.environ.setdefault("PYTHONWARNINGS", "ignore")
