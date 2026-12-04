@@ -5,7 +5,7 @@ The command-line equivalent, from the repository root, is:
 
 ```bash
 overcooked-agent-eval/.venv/bin/python -u -m training.train_agent \
-  --recipe ppo_new --layout all_layouts --num-workers 6
+  --recipe ppo_new --layout all_layouts --num-workers 6 --fixed-budget
 ```
 
 This reads each `Rllib*SP/config.pkl` directly and starts from random weights.
@@ -352,3 +352,48 @@ training and resumable cross-play reporting, see
 [`docs/uc_research_notes.md`](../docs/uc_research_notes.md).
 Creating/validating the plans in `configs/research/` starts no jobs. The existing
 PPO pilot retains its settings and full training budget.
+
+## Adaptive plateau stopping (December 4 update)
+
+Think of saving a chef's best report card. More practice can make the newest
+version worse, so we keep the best saved chef instead of blindly picking the last.
+Ordinary self-play runs now use `configs/training_plateau.json`: check each saved
+50-update checkpoint on the same 20 validation games per kitchen; wait at least
+200 updates; stop after four checks without a gain of at least two points over
+the last meaningful-improvement anchor. Even a smaller gain is retained if it
+is the actual best score. Ties keep the earlier checkpoint. These thresholds
+are our pilot choices, not values established by a paper or proof of convergence.
+
+This applies to future self-play jobs and resumed ongoing jobs. A process already
+in memory must restart from a saved checkpoint once to load the feature. Adoption
+evaluates **all retained historical checkpoints through the restored iteration**
+before making a stop decision, so an old plateau followed by recovery does not
+cause an incorrect historical stop. Validation is cached in `plateau_state.json`;
+resume does not repeat finished checks. Existing completed layouts stay intact.
+No deleted checkpoint can be recovered. Evaluation costs extra time.
+
+After stopping, `selection.json` freezes the best checkpoint and its weight hash.
+The GUI and matrix loader use that selected checkpoint. Optimizer state is not
+rewound to repeatedly train the same updates: training ends for that kitchen,
+then the normal pipeline advances. All weights and the last checkpoint remain.
+Metadata records `early_stopped`, actual iterations/steps, and the original target
+budget. Current runs switched midstream are **adaptive-stopping pilots**, never
+silently presented as matched full-budget experiments. Validation uses seeds
+100000 + 37*i; final tests must use disjoint games (default 300000 + 37*i), and
+must not choose stopping thresholds or checkpoints.
+
+Use `--fixed-budget` for a **new** ordinary training run that must reproduce the
+entire declared budget. That flag propagates to child kitchen jobs. Frozen
+`training.research_runner` plans retain their explicit stopping policy (currently
+off) and do not consult this ordinary-run default. BC/greedy recipes are excluded:
+self-play validation would be the wrong objective for them. The cancelled BC
+queue stays cancelled.
+
+Research basis: [Patterson et al., *Empirical Design in Reinforcement Learning*,
+JMLR 2024](https://www.jmlr.org/papers/v25/23-0183.html) discusses performance
+variation, stability, hyperparameters and experimenter bias. [Henderson et al.,
+*Deep Reinforcement Learning that Matters*, AAAI 2018](https://arxiv.org/abs/1709.06560)
+explains why noisy RL scores require careful comparisons and reporting. We use
+these principles to separate validation from final testing, keep seeds explicit,
+and report the changed stopping protocol; neither paper prescribes our patience
+or guarantees that a detected plateau will never improve later.

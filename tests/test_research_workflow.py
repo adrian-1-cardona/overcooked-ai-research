@@ -226,3 +226,94 @@ def test_research_parent_checks_only_its_own_kitchen_jobs(tmp_path):
     assert training_block_reason(neighbor) is None
     write_json(child/'training_status.json',{'status':'completed'})
     assert training_block_reason(root) is None
+
+
+def test_live_plateau_backfills_all_history_and_resumes_without_retesting(tmp_path, monkeypatch):
+    from training.plateau import PlateauController
+    policy={'enabled':True,'early_stopping':True,'interval':50,'min_iterations':200,
+            'patience':2,'min_delta':2.,'episodes':2,'validation_seed':100000,'horizon':4}
+    for i in (50,100,150,200,250):
+        p=tmp_path/f'checkpoint_{i:06d}'/f'checkpoint-{i}';p.parent.mkdir();p.write_bytes(str(i).encode())
+    scores={50:100,100:101,150:100,200:99,250:110}
+    evaluate=Mock(side_effect=lambda path,*args:{'macro':scores[int(Path(path).name.split('-')[-1])]})
+    monkeypatch.setattr('training.plateau.evaluate_checkpoint',evaluate)
+    controller=PlateauController(tmp_path,['cramped_room'],policy=policy)
+    assert not controller.scan(250)  # Do not stop at historical plateau before the recovery.
+    assert len(controller.history)==5
+    controller.publish(True)
+    report=json.loads((tmp_path/'selection.json').read_text())
+    assert report['frozen'] and report['selected']['iteration']==250
+    again=PlateauController(tmp_path,['cramped_room'],policy=policy)
+    assert not again.scan(250) and evaluate.call_count==5
+    with pytest.raises(ValueError):again.scan(200)
+    with pytest.raises(ValueError):PlateauController(tmp_path,['cramped_room'],policy={**policy,'min_delta':3.})
+    Path(report['selected']['checkpoint']['path']).write_bytes(b'changed')
+    with pytest.raises(ValueError):PlateauController(tmp_path,['cramped_room'],policy=policy)
+
+
+def test_live_plateau_stops_only_after_patience_and_keeps_actual_best(tmp_path,monkeypatch):
+    from training.plateau import PlateauController
+    policy={'enabled':True,'early_stopping':True,'interval':50,'min_iterations':200,
+            'patience':3,'min_delta':2.,'episodes':2,'validation_seed':100000,'horizon':4}
+    for i in (50,100,150,200):
+        p=tmp_path/f'checkpoint_{i:06d}'/f'checkpoint-{i}';p.parent.mkdir();p.write_bytes(b'x')
+    values=iter([100,101,100.5,99])
+    monkeypatch.setattr('training.plateau.evaluate_checkpoint',lambda *a:{'macro':next(values)})
+    controller=PlateauController(tmp_path,['cramped_room'],policy=policy)
+    assert not controller.scan(150)
+    assert controller.scan(200)
+    controller.publish(True)
+    report=json.loads((tmp_path/'selection.json').read_text())
+    assert report['selected']['iteration']==100 and report['plateau_detected']
+
+
+def test_live_plateau_does_not_apply_selfplay_objective_to_bc_or_greedy(tmp_path):
+    from training.plateau import controller_for
+    assert controller_for(tmp_path,'cramped_room','bc',.5) is None
+    assert controller_for(tmp_path,'cramped_room','greedy',1.) is None
+
+
+def test_ordinary_trainer_stops_resumed_plateau_without_sampling_or_overwriting(tmp_path,monkeypatch):
+    import training.train_agent as train
+    from training.plateau import PlateauController
+    directory=tmp_path/'run'
+    directory.mkdir()
+    settings,manifest,budget=train.resolve_run_settings('ppo_sp','cramped_room','ppo',0.,profile='custom',
+        num_iters=650,num_workers=0,seed=0,use_lstm=False,frame_stack=4,train_batch_size=400,sgd_minibatch_size=200)
+    train.write_run_config(directory,manifest,budget)
+    for i in (50,100,150,200):
+        p=directory/f'checkpoint_{i:06d}'/f'checkpoint-{i}';p.parent.mkdir();p.write_bytes(str(i).encode())
+    policy={'enabled':True,'early_stopping':True,'interval':50,'min_iterations':200,
+            'patience':3,'min_delta':2.,'episodes':1,'validation_seed':100000,'horizon':4}
+    values=iter([100,101,100,99])
+    monkeypatch.setattr('training.plateau.evaluate_checkpoint',lambda *a:{'macro':next(values)})
+    monkeypatch.setattr('training.plateau.controller_for',lambda *a:PlateauController(directory,['cramped_room'],policy=policy))
+    trainer=SimpleNamespace(iteration=200,_counters={'num_env_steps_sampled':80000},train=Mock(),stop=Mock())
+    monkeypatch.setattr(train,'build_trainer',lambda **kwargs:(trainer,{}))
+    monkeypatch.setattr(train,'restore_training_checkpoint',lambda *a:None)
+    monkeypatch.setattr(train.TrainingCallbacks,'on_train_result',lambda *a,**kw:None)
+    monkeypatch.setattr(train,'save_training_checkpoint',Mock(side_effect=AssertionError('Must not overwrite saved weights')))
+    monkeypatch.setattr(train,'update_status',lambda *a:None)
+    monkeypatch.setattr(train.ray,'is_initialized',lambda:False)
+    chosen=train.train_single_layout(out_dir=directory,**{k:v for k,v in settings.items() if k!='profile'},profile='custom')
+    assert chosen.name=='checkpoint_000200'
+    trainer.train.assert_not_called();trainer.stop.assert_called_once()
+    metadata=json.loads((directory/'metadata.json').read_text())
+    assert metadata['status']=='early_stopped' and metadata['current_iter']==200
+    assert metadata['total_iters']==650 and metadata['environment_steps']==80000
+    assert json.loads((directory/'selection.json').read_text())['selected']['iteration']==100
+    train.train_single_layout(out_dir=directory,**{k:v for k,v in settings.items() if k!='profile'},profile='custom')
+    trainer.train.assert_not_called()  # A restart cannot silently resume a stopped run.
+
+
+def test_multiseed_passes_explicit_fixed_budget_flag(tmp_path):
+    from training.run_multiseed import parse_args,build_seed_command
+    args=parse_args(['--name','example','--fixed-budget'])
+    command=build_seed_command(python_bin='python',seed=0,out_dir=tmp_path,args=args)
+    assert '--fixed-budget' in command
+
+
+def test_fixed_budget_excludes_default_controller(tmp_path,monkeypatch):
+    from training.plateau import controller_for
+    monkeypatch.setenv('OVERCOOKED_FIXED_BUDGET','1')
+    assert controller_for(tmp_path,'cramped_room','ppo',0.) is None

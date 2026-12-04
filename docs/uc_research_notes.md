@@ -2,7 +2,7 @@
 
 ## Current boundaries
 
-The existing PPO pilot continues with its original learning settings and budget. BC training is cancelled; this workflow does not enable its service or queue. Creating a plan or opening Streamlit starts no training. All new experiments use separate output families. The large experiments below are planned, not running.
+The existing PPO pilot retains its optimizer and observation settings, but now adopts the validation-based stopping policy described in `training/README.md` after a saved-checkpoint restart. Its original budget remains recorded as the maximum; actual steps and `early_stopped` are reported separately. BC training is cancelled; this workflow does not enable its service or queue. Creating a plan or opening Streamlit starts no training. All new experiments use separate output families. The large experiments below are planned, not running.
 
 ## Questions and evidence
 
@@ -34,9 +34,9 @@ python -m evaluation.checkpoint_selection test \
   --episodes 100 --output results/pilot_checkpoint_study/final_test.json
 ```
 
-`training/research_runner.py` provides prospective validation every 50 updates. Proposed pilot settings are minimum 200 updates, patience of four validation checks, and a two-point meaningful-improvement threshold. These are configurable research choices, not validated recommendations. **Automatic stopping is off by default.** Selection retains the actual highest validation score even when a smaller improvement does not reset patience. Equal scores retain the earlier checkpoint.
+`training/research_runner.py` provides prospective validation every 50 updates. Proposed pilot settings are minimum 200 updates, patience of four validation checks, and a two-point meaningful-improvement threshold. These are configurable research choices, not validated recommendations. **Automatic stopping is off in the frozen matched research plans.** Ordinary self-play pilots now enable it through `configs/training_plateau.json`. Selection retains the actual highest validation score even when a smaller improvement does not reset patience. Equal scores retain the earlier checkpoint.
 
-Enabling stopping requires a separately reviewed plan before a new run. The current pilot is not retrofitted. Report both the fixed budget and actual steps, and distinguish a validation-selected checkpoint from the final checkpoint. Driver Python/NumPy RNG state is preserved around validation. Restored training counters restore the shaping schedule before collecting another rollout.
+The current ordinary PPO pilot adopts stopping at the user's request and is labeled an adaptive-stopping pilot. Its retained checkpoints are all validated through the restored iteration before deciding to stop. The frozen matched experiment plans remain separate and unchanged in stopping policy. Report both the fixed budget and actual steps, and distinguish a validation-selected checkpoint from the final checkpoint. Driver Python/NumPy RNG state is preserved around validation. Restored training counters restore the shaping schedule before collecting another rollout.
 
 ## 3. Matched one-frame / four-frame experiment
 

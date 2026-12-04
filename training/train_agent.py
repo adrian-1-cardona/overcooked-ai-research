@@ -562,6 +562,17 @@ def train_single_layout(
             pass
 
     existing_ckpts = sorted(p for p in save_path.glob("checkpoint_*") if p.is_dir())
+    completed = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+    if completed.get("status") == "early_stopped":
+        from training.plateau import controller_for
+        retained = controller_for(save_path, layout_name, partner_type, partner_prob)
+        if retained is None or not retained.should_stop:
+            raise ValueError("Existing adaptive run stopped under a different protocol; choose a new output directory")
+        retained.publish(True)
+        if not is_multi:
+            update_status({**completed, 'layout': layout_name, 'percent': 100.0, 'eta_seconds': 0}, status_dir)
+        print(f"[Skip] {layout_name} already plateau-stopped; best validated checkpoint retained.", flush=True)
+        return Path(completed["checkpoint_dir"])
     if existing_ckpts:
         latest_ckpt_dir = existing_ckpts[-1]
         ckpt_num = int(latest_ckpt_dir.name.split("_")[-1])
@@ -572,6 +583,9 @@ def train_single_layout(
             if completed.get("environment_steps") != budget["environment_steps"]:
                 raise ValueError("Final checkpoint has no matching completion record; refusing to label it complete.")
             print(f"[Skip] {layout_name} completed: {ckpt_num} iterations, {budget['environment_steps']:,} steps.")
+            if not is_multi:
+                update_status({**completed, 'status': 'completed', 'layout': layout_name,
+                               'percent': 100.0, 'eta_seconds': 0}, status_dir)
             return save_path
 
     trainer, meta = build_trainer(
@@ -610,7 +624,17 @@ def train_single_layout(
         start_time = time.time()
         iter_durations: list[float] = []
 
+        from training.plateau import controller_for
+        plateau = controller_for(save_path, layout_name, partner_type, partner_prob)
+        stop_for_plateau = plateau.scan(start_iter - 1) if plateau else False
+        iteration = start_iter - 1
+        shaped_reward_mean = float(completed.get("shaped_reward_mean", 0.0))
+        res = {"num_env_steps_sampled": int(trainer._counters.get("num_env_steps_sampled", 0))}
+
         for iteration in range(start_iter, num_iters + 1):
+            if stop_for_plateau:
+                iteration -= 1
+                break
             iter_start = time.time()
             res = trainer.train()
             reward_mean = res["custom_metrics"]["sparse_reward_mean"]
@@ -680,22 +704,44 @@ def train_single_layout(
             if iteration % 50 == 0 and iteration < num_iters:
                 checkpoint_dir = save_training_checkpoint(trainer, save_path)
                 print(f"Checkpoint saved to: {checkpoint_dir}")
+                if plateau:
+                    stop_for_plateau = plateau.scan(iteration)
 
-        if int(res["num_env_steps_sampled"]) != budget["environment_steps"]:
+        if int(res["num_env_steps_sampled"]) != iteration * train_batch_size:
             raise RuntimeError("Sampled environment steps differ from the requested training budget")
 
         # Save final checkpoint for this layout
-        checkpoint_dir = save_training_checkpoint(trainer, save_path)
+        checkpoint_dir = save_path / f"checkpoint_{iteration:06d}"
+        if not checkpoint_dir.is_dir():
+            checkpoint_dir = save_training_checkpoint(trainer, save_path)
+        if stop_for_plateau and start_iter - 1 == iteration:
+            import csv
+            for progress in (save_path / 'logs').rglob('progress.csv'):
+                with progress.open() as stream:
+                    for row in csv.DictReader(stream):
+                        if row.get('training_iteration') == str(iteration):
+                            reward_mean = float(row['custom_metrics/sparse_reward_mean'])
+                            shaped_reward_mean = float(row['custom_metrics/shaped_reward_mean'])
+        if plateau:
+            plateau.scan(iteration)
+            plateau.publish(True)
+        run_status = "early_stopped" if iteration < num_iters else "completed"
+        if run_status == "early_stopped":
+            print(f"[Plateau] Stopped {layout_name} at {iteration}/{num_iters}; using best validated checkpoint.", flush=True)
         print(f"\nLayout {layout_name} training complete! Checkpoint saved to: {checkpoint_dir}")
 
         meta = {
+            "status": run_status,
+            "selection_scope": "adaptive_stopping_pilot" if plateau else "fixed_budget",
+            "selection_file": str(save_path / 'selection.json') if plateau else None,
+            "plateau_policy": plateau.policy if plateau else None,
             "recipe": recipe,
             "layout_name": layout_name,
             "partner_type": partner_type,
             "partner_prob": partner_prob,
             "use_lstm": use_lstm,
             "frame_stack": frame_stack,
-            "current_iter": num_iters,
+            "current_iter": iteration,
             "total_iters": num_iters,
             "reward_mean": round(float(reward_mean), 2),
             "reward_metric": "sparse_reward_mean",
@@ -710,10 +756,10 @@ def train_single_layout(
 
         if not is_multi:
             update_status({
-                "status": "completed",
+                "status": run_status,
                 "recipe": recipe,
                 "layout": layout_name,
-                "current_iter": num_iters,
+                "current_iter": iteration,
                 "total_iters": num_iters,
                 "reward_mean": round(float(reward_mean), 2),
                 "percent": 100.0,
@@ -830,16 +876,19 @@ def train_multi_layout(
                 for layout in runs}
     rewards = {layout: meta["reward_mean"] for layout, meta in metadata.items()}
     reward_mean = round(sum(rewards.values()) / len(rewards), 2)
+    actual_iters = sum(m.get("current_iter", budgets[layout]) for layout, m in metadata.items())
+    root_status = "early_stopped" if any(m.get("status") == "early_stopped" for m in metadata.values()) else "completed"
     root_meta = {"recipe": recipe, "layout_name": "all_layouts", "layouts": list(runs),
                  "partner_type": partner_type, "partner_prob": partner_prob,
-                 "profile": first["profile"], "current_iter": total_iters,
+                 "status": root_status, "selection_scope": "adaptive_stopping_pilot" if any(m.get('selection_scope') == 'adaptive_stopping_pilot' for m in metadata.values()) else "fixed_budget",
+                 "profile": first["profile"], "current_iter": actual_iters,
                  "total_iters": total_iters, "layout_budgets": budgets,
                  "environment_steps": sum(m["environment_steps"] for m in metadata.values()),
                  "reward_metric": "sparse_reward_mean", "reward_mean": reward_mean,
                  "reward_means": rewards, "checkpoint_dir": str(save_path)}
     (save_path / "metadata.json").write_text(json.dumps(root_meta, indent=2) + "\n")
-    update_status({"status": "completed", "recipe": recipe, "layout": "all_layouts",
-                   "current_layout": "all_layouts", "current_iter": total_iters,
+    update_status({"status": root_status, "recipe": recipe, "layout": "all_layouts",
+                   "current_layout": "all_layouts", "current_iter": actual_iters,
                    "total_iters": total_iters, "reward_mean": reward_mean,
                    "reward_metric": "sparse_reward_mean", "percent": 100,
                    "eta_seconds": 0, "checkpoint_dir": str(save_path)}, save_path)
@@ -1053,7 +1102,11 @@ def main() -> None:
                         help="bundled_sp reads each bundled SP config; auto selects it for single-frame self-play.")
     parser.add_argument("--seed", type=int, default=None,
                         help="Training seed (default: bundled per-layout seed, or 0 custom).")
+    parser.add_argument("--fixed-budget", action="store_true",
+                        help="Disable adaptive plateau selection/stopping for a new exact-budget replication.")
     args = parser.parse_args()
+    if args.fixed_budget:
+        os.environ['OVERCOOKED_FIXED_BUDGET'] = '1'
 
     frame_stack = 1 if args.vanilla else args.frame_stack
     layout_name = "all_layouts_padded" if args.all_padded else args.layout

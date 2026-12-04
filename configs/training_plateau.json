@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "early_stopping": true,
+  "interval": 50,
+  "min_iterations": 200,
+  "patience": 4,
+  "min_delta": 2.0,
+  "episodes": 20,
+  "validation_seed": 100000,
+  "horizon": 400
+}

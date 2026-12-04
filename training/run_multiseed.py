@@ -53,6 +53,8 @@ def build_seed_command(
         cmd.append("--no-lstm")
     if args.dry_run:
         cmd.append("--dry-run")
+    if getattr(args, 'fixed_budget', False):
+        cmd.append('--fixed-budget')
     return cmd
 
 
@@ -81,6 +83,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-parallel", type=int, default=1,
                         help="Maximum concurrent seed runs (default: 1 to avoid Ray OOM).")
     parser.add_argument("--dry-run", action="store_true", help="Validate trainer init for all seeds without training.")
+    parser.add_argument("--fixed-budget", action="store_true", help="Disable adaptive stopping for new full-budget runs.")
     return parser.parse_args(argv)
 
 
