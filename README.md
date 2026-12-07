@@ -5,7 +5,8 @@ Overcooked-AI is a research framework for studying emergent collective behavior,
 Builds on Carroll et al. (*NeurIPS 2019*). Senior project research by Adrian Cardona under the guidance of Prof. Rodrigo Canaan at California Polytechnic State University, San Luis Obispo. Active development 2026.
 
 Ordinary self-play training now checks saved checkpoints on validation games,
-keeps the best version, and stops after sustained lack of improvement. See the
+keeps the best version, and requires fresh paired statistical confirmation before
+stopping after sustained lack of improvement. See the
 [stopping method, current-run adoption, and research references](training/README.md#adaptive-plateau-stopping-december-4-update).
 Adaptive pilots record their actual training budget; use `--fixed-budget` for
 new full-budget replications. Frozen matched research plans keep their explicit

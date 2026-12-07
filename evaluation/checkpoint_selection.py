@@ -101,7 +101,8 @@ def test_selected(selection_path, output, layouts=None, episodes=100, seed=30000
     report=json.loads(Path(selection_path).read_text())
     if report.get('frozen') is False:raise ValueError('Training selection is not frozen yet')
     test_seeds=game_seeds(seed,episodes)
-    if set(test_seeds)&set(report['validation_seeds']):raise ValueError('Test seeds overlap validation')
+    if set(test_seeds)&(set(report['validation_seeds']) | set(report.get('stopping_seeds', []))):
+        raise ValueError('Test seeds overlap selection or stopping validation')
     selected=report['selected']['checkpoint']
     if checkpoint_source(selected['path'])!=selected:raise ValueError('Selected checkpoint changed')
     result={'selection_sha256':digest(report),'checkpoint':selected,

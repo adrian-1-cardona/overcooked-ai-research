@@ -27,7 +27,7 @@
     "training/frame_stacked_agent.py": "4b1dc49888713a9fe932b02b8f7658b1c26b250c151a25099536277cf09dd9aa",
     "training/checkpoint_policy.py": "4cccc8b3c87194d1ce0e11354b73a49426ef45d95701d77d30caa4fdb3d45c45",
     "training/research_runner.py": "b2f06a6124d96e1352903911e0c97aed3e270573fbdf6c59bc934f609b8e7b24",
-    "evaluation/checkpoint_selection.py": "53ad9a95b5a0b9045d3b79b31790592de5d6f7fa8c3f9339e0f936411e579d20",
+    "evaluation/checkpoint_selection.py": "bf2fa0019343aa77ea4ed92aa68afa32915f2334034373ce2cef7b32120ab334",
     "external/overcooked_ai/src/human_aware_rl/rllib/rllib.py": "108029713e600e08aec10e8def8dcaecd34c0f1d2c840ad8bfa30856e0811187"
   },
   "suite": "padding",

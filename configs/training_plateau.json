@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "method": "paired_confirmation_v2",
   "early_stopping": true,
   "interval": 50,
   "min_iterations": 200,
@@ -7,5 +8,11 @@
   "min_delta": 2.0,
   "episodes": 20,
   "validation_seed": 100000,
-  "horizon": 400
+  "horizon": 400,
+  "confirmation_episodes": 100,
+  "confirmations_required": 2,
+  "confirmation_seed": 10000000,
+  "alpha": 0.05,
+  "max_improvement_probability": 0.5,
+  "minimum_reference_return": 20.0
 }

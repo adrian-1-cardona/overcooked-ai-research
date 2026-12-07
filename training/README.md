@@ -351,49 +351,121 @@ stopping, matched frame-count protocols, padding controls, leave-one-kitchen-out
 training and resumable cross-play reporting, see
 [`docs/uc_research_notes.md`](../docs/uc_research_notes.md).
 Creating/validating the plans in `configs/research/` starts no jobs. The existing
-PPO pilot retains its settings and full training budget.
+PPO pilot retains its optimizer settings and maximum budget; adaptive pilots report their actual stopping budgets.
 
 ## Adaptive plateau stopping (December 4 update)
 
-Think of saving a chef's best report card. More practice can make the newest
-version worse, so we keep the best saved chef instead of blindly picking the last.
-Ordinary self-play runs now use `configs/training_plateau.json`: check each saved
-50-update checkpoint on the same 20 validation games per kitchen; wait at least
-200 updates; stop after four checks without a gain of at least two points over
-the last meaningful-improvement anchor. Even a smaller gain is retained if it
-is the actual best score. Ties keep the earlier checkpoint. These thresholds
-are our pilot choices, not values established by a paper or proof of convergence.
+### Simple explanation — strengthened December 6
 
-This applies to future self-play jobs and resumed ongoing jobs. A process already
-in memory must restart from a saved checkpoint once to load the feature. Adoption
-evaluates **all retained historical checkpoints through the restored iteration**
-before making a stop decision, so an old plateau followed by recovery does not
-cause an incorrect historical stop. Validation is cached in `plateau_state.json`;
-resume does not repeat finished checks. Existing completed layouts stay intact.
-No deleted checkpoint can be recovered. Evaluation costs extra time.
+Keep the chef's best report card. If progress looks stuck, give the newest chef
+and the previous best chef the **same fresh practice games**. Stop only after
+two separate checks say the newest version is unlikely to win often enough and
+its average improvement is too small after allowing for uncertainty. If the
+answer is unclear, keep learning. An agent that has never learned to deliver
+soup is not called successfully finished.
 
-After stopping, `selection.json` freezes the best checkpoint and its weight hash.
-The GUI and matrix loader use that selected checkpoint. Optimizer state is not
-rewound to repeatedly train the same updates: training ends for that kitchen,
-then the normal pipeline advances. All weights and the last checkpoint remain.
-Metadata records `early_stopped`, actual iterations/steps, and the original target
-budget. Current runs switched midstream are **adaptive-stopping pilots**, never
-silently presented as matched full-budget experiments. Validation uses seeds
-100000 + 37*i; final tests must use disjoint games (default 300000 + 37*i), and
-must not choose stopping thresholds or checkpoints.
+Each kitchen and seed finds its own stopping point. There is no shared stop at
+350 or 550. Checks occur at saved checkpoints, currently every 50 updates, with
+a 200-update warm-up. The requested training budget remains a maximum compute
+limit: reaching it is recorded as budget completion, not statistical convergence.
+A peak can only be recognized after later checks; we cannot know in real time
+that the current peak will never be beaten.
 
-Use `--fixed-budget` for a **new** ordinary training run that must reproduce the
-entire declared budget. That flag propagates to child kitchen jobs. Frozen
-`training.research_runner` plans retain their explicit stopping policy (currently
-off) and do not consult this ordinary-run default. BC/greedy recipes are excluded:
-self-play validation would be the wrong objective for them. The cancelled BC
-queue stays cancelled.
+### Exact implemented decision
 
-Research basis: [Patterson et al., *Empirical Design in Reinforcement Learning*,
-JMLR 2024](https://www.jmlr.org/papers/v25/23-0183.html) discusses performance
-variation, stability, hyperparameters and experimenter bias. [Henderson et al.,
-*Deep Reinforcement Learning that Matters*, AAAI 2018](https://arxiv.org/abs/1709.06560)
-explains why noisy RL scores require careful comparisons and reporting. We use
-these principles to separate validation from final testing, keep seeds explicit,
-and report the changed stopping protocol; neither paper prescribes our patience
-or guarantees that a detected plateau will never improve later.
+Defaults live in `configs/training_plateau.json` (`paired_confirmation_v2`):
+
+1. **Select the best saved model:** compare all retained checkpoints on the same
+   20 selection-validation games per kitchen. Keep the highest mean sparse
+   delivery score, breaking ties in favor of the earlier checkpoint. Gains below
+   two points can still become the saved best. A separate improvement anchor
+   accumulates small gains for patience.
+2. **Request confirmation:** after at least 200 updates and four saved checks
+   without a gain of at least two points over that anchor. A selected reference
+   below 20 mean delivery points does not spend extra confirmation games. This
+   competence floor is a pilot safeguard, not proof that a policy is good.
+3. **Use 100 new paired games per kitchen:** choose the previous best checkpoint
+   using only selection history, then play it and the newest checkpoint on the
+   same fresh seeds. Every confirmation uses a disjoint seed block. Confirmation
+   scores never choose the saved best checkpoint.
+4. **Account for uncertainty:** for each kitchen, compute (a) a one-sided exact
+   Clopper–Pearson upper bound on the probability that the newest model beats
+   the reference by at least two points, and (b) a one-sided paired Student-t
+   upper bound on its mean score difference. Require the probability bound to
+   be below 0.5 **and** the mean-gain bound below two points. The reference must
+   average at least 20 points in that kitchen on these confirmation games too.
+   An inconclusive bound means continue, not stop.
+5. **Account for repeated checks:** confirmation look k spends
+   `0.05 / (k * (k + 1))` error allowance; this sums to 0.05 over all looks for
+   one training run. Split each look across kitchens and the two bounds. The
+   batch size is fixed in advance: no repeated peeking within a batch.
+6. **Require two consecutive confirming checkpoint checks:** any inconclusive
+   confirmation or renewed meaningful selection progress resets the streak.
+   Every kitchen must confirm for a multi-kitchen UC policy to stop.
+
+The exact binomial interval concerns **paired meaningful-win probability**,
+not expected return or PPO optimality. Its interpretation assumes independent
+representative seeded game pairs for each frozen comparison. The paired-t mean
+interval is **approximate**, especially with skewed or rare-outcome scores; alpha
+spending does not turn that approximation into a finite-sample theorem. These
+are safeguards for a practical stopping policy, not a guarantee that more PPO
+training could never recover. Neither failure to find significance nor a flat
+training graph alone is treated as evidence to stop. The two-point margin,
+competence floor, patience, and game counts are disclosed pilot choices.
+
+### Current runs, resume, and checkpoints
+
+Ordinary self-play jobs use this policy by default. Resuming an unfinished legacy
+mean-patience run archives its old state/report, reuses unchanged selection-game
+results, and starts fresh statistical confirmations. Frozen completed/previously
+stopped runs keep their original method and selected checkpoint; they are not
+silently reopened or relabeled. Current seed 4 already has v2 state and is using
+it. Historical saved checkpoints are processed through the restored iteration
+before deciding whether to stop, so a historical plateau followed by recovery
+is not mistaken for the latest state. A genuinely older process needs a saved-
+checkpoint restart to load the new method; no weights are deleted.
+
+`plateau_state.json` stores raw selection and paired confirmation scores, seeds,
+intervals, error spending and confirmation streaks. Interrupted checks resume
+from the last complete state; completed checks are cached. `selection.json`
+freezes the best checkpoint path and its SHA-256 at termination. The GUI and
+matrix loader use that selected checkpoint. Training stops for that kitchen and
+the pipeline advances; it does not repeatedly rewind optimizer updates. All
+saved weights remain. Metadata records actual steps, target budget and stopping
+scope; switched runs remain adaptive-stopping pilots.
+
+Selection seeds are `100000 + 37*i`; confirmation seeds are
+`10000000 + ((look-1)*100 + i)*37`; final test seeds default to `300000 + 37*i`.
+The final-test tool rejects overlap with **either** selection or confirmation
+seeds. Never use final test scores to choose checkpoints or stopping thresholds.
+Evaluation adds compute and a self-play selection criterion does not establish
+best cross-play performance with unfamiliar partners.
+
+Use `--fixed-budget` for new ordinary runs requiring a complete declared budget;
+the flag propagates to kitchen and multi-seed child jobs. Frozen matched
+`training.research_runner` plans retain their explicit stopping policy and do not
+consult this ordinary-run default. That preserves the declared fixed-budget
+comparison; adaptive versus fixed-budget research needs separate reporting.
+BC/greedy recipes are excluded because self-play is the wrong validation target.
+The cancelled BC queue remains cancelled.
+
+### Papers and what we used from them
+
+- [Xia, Khamaru, Wainwright and Jordan, *Instance-Dependent Confidence and Early
+  Stopping for Reinforcement Learning*, JMLR 24(392), 2023](https://www.jmlr.org/papers/v24/23-0646.html):
+  motivation for uncertainty-aware, problem-dependent stopping. Their tabular
+  generative-model/instance-optimal guarantees do **not** directly cover this
+  CNN/PPO controller; we do not claim to implement the EmpIRE algorithm.
+- [Howard, Ramdas, McAuliffe and Sekhon, *Time-uniform, nonparametric,
+  nonasymptotic confidence sequences*, Annals of Statistics 49(2), 2021](https://doi.org/10.1214/20-AOS1991):
+  why repeatedly inspecting ordinary fixed-time intervals needs special care.
+  Our implementation uses simple summable alpha spending/union bounds with fresh
+  fixed-size batches, not their confidence-sequence constructions.
+- [Clopper and Pearson, *The Use of Confidence or Fiducial Limits Illustrated in
+  the Case of the Binomial*, Biometrika 26(4), 1934](https://doi.org/10.1093/biomet/26.4.404):
+  the exact one-sided binomial bound used for paired meaningful wins. We compute
+  its beta quantile using SciPy.
+- [Patterson et al., *Empirical Design in Reinforcement Learning*, JMLR 2024](https://www.jmlr.org/papers/v25/23-0183.html)
+  and [Henderson et al., *Deep Reinforcement Learning that Matters*, AAAI 2018](https://arxiv.org/abs/1709.06560):
+  careful treatment of noisy scores, seeds, evaluation choices and reporting.
+  These papers do not prescribe our thresholds or guarantee publication.
