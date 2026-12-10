@@ -5,7 +5,13 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from gui.model_catalog import seed_display_name
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from gui.model_catalog import agent_display_name
 
 @dataclass
 class Curve:
@@ -47,8 +53,7 @@ def discover_progress(root, layout, *, steps=True):
         path = run / ('logs' if layout == 'all_layouts_padded' else layout + '/logs') / 'progress.csv'
         if not path.is_file():
             continue
-        label = seed_display_name(run) or {'ppo_new_self_matched': 'ppo[new] (matched reference)',
-                                           'ppo_new_self': 'ppo[new] (legacy)'}.get(run.name, run.name)
+        label = agent_display_name(run)
         curves.append(read_progress(path, label, steps=steps))
     return curves
 

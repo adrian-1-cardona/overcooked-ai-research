@@ -9,8 +9,18 @@ Visualizes:
 5. Clean Publication-Grade Agent Nomenclature (PPO[self], PPO[greedy], Greedy).
 """
 
-from gui.model_catalog import seed_display_name
 from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from gui.model_catalog import (
+    CANONICAL_AGENT_NAMES,
+    agent_display_name,
+    layout_display_name,
+)
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -24,26 +34,13 @@ st.set_page_config(
 
 DEFAULT_CSV = Path("results/matrix.csv")
 
-# Standardized Publication Nomenclature
-DISPLAY_NAME_MAP = {
-    "ppo_padded_all": "UC",
-    "ppo_new_self": "ppo[new] (legacy)",
-    "ppo_new_self_matched": "ppo[new]",
-    "ppo_fr_self": "ppo[fr,self]",
-    "ppo_fr_bc": "ppo[fr,bc]",
-    "ppo_sp": "ppo[self]",
-    "ppo": "ppo[self]",
-    "ppo_bc": "ppo[bc]",
-    "bc": "bc",
-    "greedy": "greedy",
-    "random": "random",
-}
-
+# Standardized Publication Nomenclature (shared with GUI via gui.model_catalog)
+DISPLAY_NAME_MAP = dict(CANONICAL_AGENT_NAMES)
 REVERSE_DISPLAY_MAP = {v: k for k, v in DISPLAY_NAME_MAP.items()}
 
 
 def get_display_name(raw_name: str) -> str:
-    return seed_display_name(str(raw_name).removeprefix("custom:")) or DISPLAY_NAME_MAP.get(raw_name, raw_name)
+    return agent_display_name(raw_name)
 
 
 st.title("Overcooked-AI Coordination Matrix Dashboard")
@@ -87,9 +84,8 @@ preset = st.sidebar.selectbox(
         "Custom Selection",
         "Full Matrix (All Agents)",
         "Replication Check (ppo[new] vs ppo[self])",
-        "PPO Variants vs greedy (4x1)",
-        "FrameStack vs Baseline (ppo[fr,self] vs ppo[self])",
-        "Human-Aware Comparison (ppo[fr,bc] vs ppo[bc] & bc)",
+        "PPO Variants vs greedy",
+        "FrameStack vs Baseline (ppo[fr, new] vs ppo[self])",
         "Partner Test with greedy",
     ],
     index=0,
@@ -100,30 +96,37 @@ if preset == "Full Matrix (All Agents)":
     default_rows = row_display_options
     default_cols = col_display_options
 elif preset == "Replication Check (ppo[new] vs ppo[self])":
-    candidates = [get_display_name(a) for a in ["ppo_new_self_matched", "ppo_new_self", "ppo_sp"]]
-    default_rows = [a for a in candidates if a in row_display_options] or row_display_options
-    default_cols = [a for a in candidates if a in col_display_options] or col_display_options
-elif preset == "PPO Variants vs greedy (4x1)":
-    candidate_rows = [
-        get_display_name(a)
-        for a in ["ppo_new_self_matched", "ppo_new_self", "ppo_fr_self", "ppo_fr_bc", "ppo_sp", "ppo_padded_all"]
-    ]
-    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
+    default_rows = [
+        a for a in row_display_options if a == get_display_name("ppo_sp") or a.startswith("ppo[new")
+    ] or row_display_options
+    default_cols = [
+        a for a in col_display_options if a == get_display_name("ppo_sp") or a.startswith("ppo[new")
+    ] or col_display_options
+elif preset == "PPO Variants vs greedy":
+    default_rows = [
+        a for a in row_display_options if a == "UC" or a.startswith(("ppo[", "UC[", "UC ("))
+    ] or row_display_options
     greedy_name = get_display_name("greedy")
     default_cols = [greedy_name] if greedy_name in col_display_options else col_display_options
-elif preset == "FrameStack vs Baseline (ppo[fr,self] vs ppo[self])":
-    candidate_rows = [get_display_name("ppo_fr_self"), get_display_name("ppo_fr_bc")]
-    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
-    candidate_cols = [get_display_name(a) for a in ["greedy", "ppo_sp", "bc", "ppo_fr_self"]]
-    default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
-elif preset == "Human-Aware Comparison (ppo[fr,bc] vs ppo[bc] & bc)":
-    candidate_rows = [get_display_name(a) for a in ["ppo_fr_bc", "ppo_bc", "ppo_fr_self", "ppo_sp"]]
-    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
-    candidate_cols = [get_display_name(a) for a in ["bc", "ppo_bc", "greedy", "ppo_sp"]]
-    default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
+elif preset == "FrameStack vs Baseline (ppo[fr, new] vs ppo[self])":
+    default_rows = [
+        a for a in row_display_options if "[fr" in a or a == "UC" or a.startswith("UC")
+    ] or row_display_options
+    candidate_cols = [
+        a for a in col_display_options
+        if a in (get_display_name("greedy"), get_display_name("ppo_sp"), get_display_name("ppo_fr_self"))
+        or "[fr" in a
+    ]
+    default_cols = candidate_cols or col_display_options
 elif preset == "Partner Test with greedy":
-    candidate_rows = [get_display_name(a) for a in ["ppo_fr_self", "ppo_fr_bc", "ppo_sp", "greedy"]]
-    default_rows = [a for a in candidate_rows if a in row_display_options] or row_display_options
+    candidate_rows = [
+        get_display_name(a) for a in ["ppo_fr_self", "ppo_sp", "greedy"]
+    ]
+    default_rows = [a for a in candidate_rows if a in row_display_options]
+    if not default_rows:
+        default_rows = [
+            a for a in row_display_options if a == get_display_name("greedy") or a == "UC" or a.startswith(("ppo[", "UC["))
+        ] or row_display_options
     candidate_cols = [get_display_name("greedy"), get_display_name("ppo_sp")]
     default_cols = [a for a in candidate_cols if a in col_display_options] or col_display_options
 else:
@@ -150,6 +153,7 @@ selected_levels = st.sidebar.multiselect(
     "Kitchen Layouts",
     options=all_levels,
     default=all_levels,
+    format_func=layout_display_name,
 )
 
 if not selected_rows:
@@ -241,7 +245,7 @@ def render_matrix(
 # -----------------------------------------------------------------------------
 tab_labels = (
     ["Consolidated (Macro)"]
-    + [f"Layout: {lvl}" for lvl in selected_levels]
+    + [f"Layout: {layout_display_name(lvl)}" for lvl in selected_levels]
     + ["Training Curves", "Raw Data"]
 )
 tabs = st.tabs(tab_labels)
@@ -266,13 +270,14 @@ with tabs[0]:
     render_matrix(
         macro_pivot,
         title="Consolidated Teamwork Score (Macro Mean)",
-        subtitle=f"Averaged across {len(selected_levels)} layout(s): {', '.join(selected_levels)}",
+        subtitle=f"Averaged across {len(selected_levels)} layout(s): {', '.join(layout_display_name(lvl) for lvl in selected_levels)}",
     )
 
 # 3. Individual Level Tabs
 for idx, lvl in enumerate(selected_levels, start=1):
+    lvl_display = layout_display_name(lvl)
     with tabs[idx]:
-        st.subheader(f"Level: {lvl} Coordination Matrix")
+        st.subheader(f"Level: {lvl_display} Coordination Matrix")
         level_df = df[df["level"] == lvl]
         level_pivot = level_df.pivot_table(
             index="agent_0_display",
@@ -289,8 +294,8 @@ for idx, lvl in enumerate(selected_levels, start=1):
             trial_note = f"{int(pair_counts.min())}–{int(pair_counts.max())} trials per pair"
         render_matrix(
             level_pivot,
-            title=f"Coordination Matrix - {lvl}",
-            subtitle=f"Average score across {trial_note} on {lvl}.",
+            title=f"Coordination Matrix - {lvl_display}",
+            subtitle=f"Average score across {trial_note} on {lvl_display}.",
         )
 
 # 4. Raw Data Tab
@@ -313,7 +318,11 @@ with tabs[-2]:
     from dashboard.training_curves import discover_progress, read_log
     st.subheader("Training progress by seed and kitchen")
     st.caption("Training reward is collected during learning. The dashed reference is a separate 100-game evaluation, not a stopping target.")
-    layout_choice = st.selectbox("Kitchen", ["cramped_room", "asymmetric_advantages", "coordination_ring", "forced_coordination", "counter_circuit_o_1order", "all_layouts_padded"])
+    layout_choice = st.selectbox(
+        "Kitchen",
+        ["cramped_room", "asymmetric_advantages", "coordination_ring", "forced_coordination", "counter_circuit_o_1order", "all_layouts_padded"],
+        format_func=layout_display_name,
+    )
     x_axis = st.selectbox("Horizontal axis", ["Environment steps", "Iteration"])
     root = Path(__file__).resolve().parents[1]
     curves = discover_progress(root, layout_choice, steps=x_axis == "Environment steps")
@@ -336,7 +345,7 @@ with tabs[-2]:
             color = line.get_color()
     if layout_choice in reference:
         ax.axhline(reference[layout_choice], color="black", linestyle="--", label=f"ppo[self]: separate test mean ({reference[layout_choice]})")
-    ax.set(title=f"Training reward: {layout_choice}", xlabel=(available[selected[0]].x_label if selected else x_axis), ylabel="Sparse team reward during training")
+    ax.set(title=f"Training reward: {layout_display_name(layout_choice)}", xlabel=(available[selected[0]].x_label if selected else x_axis), ylabel="Sparse team reward during training")
     ax.grid(True, alpha=.25)
     if selected or layout_choice in reference:
         ax.legend()
@@ -350,14 +359,12 @@ with st.expander("Scientific Notes & Reading Guide", expanded=False):
     st.markdown(
         """
         - **Nomenclature Guide:**
-          - `UC`: Universal Chef PPO policy ($k=4$, 104 ch) trained across all 5 benchmark layouts on 9x5 padded observation grids.
+          - `UC` / `UC[fr, self, s*]`: Universal Chef PPO policy ($k=4$, 104 ch) trained across all 5 benchmark layouts on 9x5 padded observation grids.
           - `ppo[new]`: Feedforward CNN ($k=1$, 26 ch), trained from scratch with each bundled self-play baseline's configuration and budget.
           - `ppo[new] (legacy)`: Earlier single-frame recurrent run with mismatched training settings.
-          - `ppo[fr,self]`: Custom frame-stacked PPO policy ($k=4$, 104 ch), trained in self-play; existing checkpoints include an LSTM.
-          - `ppo[fr,bc]`: Custom frame-stacked PPO policy ($k=4$, 104 ch), trained alongside BC; existing checkpoints include an LSTM.
-          - `ppo[self]`: Bundled pretrained self-play feedforward CNN. This is the same policy as the GUI's `PPO (Pretrained RL)` / `ppo[self] (Pretrained RL)` entry.
-          - `ppo[bc]`: Bundled PPO trained with a human BC partner; separate from the self-play policy.
-          - `bc`: Human Behavior Cloning policy model.
+          - `ppo[fr, new, s*]` / `ppo[fr,self]`: Custom frame-stacked PPO policy ($k=4$, 104 ch), trained in self-play.
+          - `ppo[self]`: Bundled pretrained self-play feedforward CNN (shown as `ppo[self]` in Matrix Mode and `ppo[self] (Pretrained RL)` in Live/Train Mode).
+          - `ppo[greedy]` / `ppo[self,greedy]`: PPO trained against `greedy` or in a 50/50 self-play + `greedy` mix.
           - `greedy`: Algorithmic heuristic A* motion planner.
           - `random`: Uniform random baseline.
         - **Non-Square Matrices:** Rows and Columns do not need to match. You can inspect isolated 2×3 or 1×6 comparisons.

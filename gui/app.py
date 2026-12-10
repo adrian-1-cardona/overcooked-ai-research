@@ -94,8 +94,14 @@ from gui.agent_manager import (
     get_custom_trained_agents,
     evict_trainer_cache,
 )
-from gui.model_catalog import seed_display_name, training_block_reason
-from gui.agent_database import AgentDatabase
+from gui.model_catalog import (
+    CANONICAL_AGENT_NAMES,
+    agent_display_name,
+    layout_display_name,
+    seed_display_name,
+    training_block_reason,
+)
+from gui.agent_database import AgentDatabase, is_temp_or_checkpoint_path
 from overcooked_ai_py.agents.benchmarking import AgentEvaluator
 from overcooked_ai_py.mdp.actions import Action, Direction
 from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
@@ -329,28 +335,11 @@ class OvercookedApp:
             records = AgentDatabase.load(sync=False)
             for r in records:
                 ckpt = r.get("checkpoint_path")
-                if ckpt:
+                if ckpt and not is_temp_or_checkpoint_path(ckpt, allowed_root=REPO_ROOT):
                     val = f"custom:{Path(ckpt).resolve()}"
                     if val not in existing_vals:
                         name = r.get("name") or r.get("id", "agent")
-                        layout = r.get("layout", "")
-                        map_tag = " (All Maps)" if layout in ("all_layouts", "all_maps") else ""
-                        ckpt_name = Path(ckpt).name
-                        if seed_display_name(ckpt):
-                            label = seed_display_name(ckpt)
-                        elif ckpt_name == "ppo_new_self_matched":
-                            label = "ppo[new]"
-                        elif ckpt_name == "ppo_new_self":
-                            label = "ppo[new] (legacy)"
-                        elif name in ("UC", "Universal Chef", "ppo_padded_all"):
-                            label = "UC"
-                        elif name == "ppo[new]":
-                            label = "ppo[new]"
-                        else:
-                            is_fr = "fr" in name.lower() or "stack" in name.lower()
-                            prefix = "fr" if is_fr else "ppo"
-                            clean_n = name.replace("fr", "").replace("ppo", "").strip("_")
-                            label = f"{prefix}[{clean_n}]" if clean_n else name
+                        label = agent_display_name(ckpt or name)
                         custom.append((label, val))
                         existing_vals.add(val)
         except Exception:
@@ -391,8 +380,8 @@ class OvercookedApp:
     def _get_matrix_agent_options(self) -> list[tuple[str, str]]:
         """Return list of (agent_id, display_label) for Matrix Mode benchmarks."""
         options: list[tuple[str, str]] = [
-            ("ppo_sp", "ppo[self]"),
-            ("greedy", "greedy"),
+            ("ppo_sp", agent_display_name("ppo_sp")),
+            ("greedy", agent_display_name("greedy")),
         ]
         seen = {"ppo_sp", "greedy", "random"}
 
@@ -412,17 +401,17 @@ class OvercookedApp:
             for r in records:
                 aid = r.get("id") or r.get("name")
                 ckpt = r.get("checkpoint_path")
-                if not ckpt or not Path(ckpt).exists() or Path(ckpt).name in seen:
+                if not ckpt or is_temp_or_checkpoint_path(ckpt, allowed_root=REPO_ROOT) or not Path(ckpt).exists() or Path(ckpt).name in seen:
                     continue
                 if aid and aid not in seen:
                     name = r.get("name", aid)
                     self.matrix_agent_paths[aid] = Path(ckpt)
-                    options.append((aid, seed_display_name(ckpt) or f"PPO ({name})"))
+                    options.append((aid, agent_display_name(ckpt or name)))
                     seen.add(aid)
         except Exception:
             pass
 
-        options.append(("random", "Random Chef"))
+        options.append(("random", agent_display_name("random")))
         return options
 
     def _refresh_matrix_widgets(self) -> None:
@@ -477,11 +466,11 @@ class OvercookedApp:
         curr_y += 20
 
         levels_config = [
-            ("cramped_room", "Cramped Room"),
-            ("asymmetric_advantages", "Asymmetric Advantages"),
-            ("coordination_ring", "Coordination Ring"),
-            ("forced_coordination", "Forced Coordination"),
-            ("counter_circuit_o_1order", "Counter Circuit"),
+            ("cramped_room", layout_display_name("cramped_room")),
+            ("asymmetric_advantages", layout_display_name("asymmetric_advantages")),
+            ("coordination_ring", layout_display_name("coordination_ring")),
+            ("forced_coordination", layout_display_name("forced_coordination")),
+            ("counter_circuit_o_1order", layout_display_name("counter_circuit_o_1order")),
         ]
         self.matrix_level_checkboxes = {}
         for lid, llabel in levels_config:
@@ -541,7 +530,7 @@ class OvercookedApp:
         )
 
         # Layout dropdown
-        layout_opts = [(name, name) for name in self.available_layouts]
+        layout_opts = [(layout_display_name(name), name) for name in self.available_layouts]
         self.dropdown_layout = UIDropdown(
             rect=(sb_x, 264, sb_w, item_h),
             options=layout_opts,
@@ -2707,7 +2696,11 @@ class OvercookedApp:
                     ry = table_y + 25 + i * 24
                     pygame.draw.line(self.window, (230, 233, 238), (sb_x, ry + 23), (sb_x + sb_w, ry + 23), width=1)
 
-                    name_txt = seed_display_name(r.get("checkpoint_path", "")) or r.get("name", "agent")
+                    ckpt_path = r.get("checkpoint_path", "")
+                    raw_name = r.get("name", "agent")
+                    name_txt = (seed_display_name(ckpt_path) if ckpt_path else None) or CANONICAL_AGENT_NAMES.get(
+                        raw_name.lower(), raw_name
+                    )
                     if len(name_txt) > 10:
                         name_txt = name_txt[:9] + ".."
                     self.window.blit(f_td.render(name_txt, True, TEXT_PRIMARY), (col_x1, ry + 5))

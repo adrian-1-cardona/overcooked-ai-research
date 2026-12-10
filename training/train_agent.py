@@ -755,17 +755,21 @@ def train_single_layout(
             json.dump(meta, f, indent=2)
 
         if not is_multi:
-            update_status({
-                "status": run_status,
-                "recipe": recipe,
-                "layout": layout_name,
-                "current_iter": iteration,
-                "total_iters": num_iters,
-                "reward_mean": round(float(reward_mean), 2),
-                "percent": 100.0,
-                "eta_seconds": 0,
-                "checkpoint_dir": str(checkpoint_dir),
-            }, status_dir)
+            is_temp_run = "pytest-of-" in str(save_path) or str(save_path).startswith(
+                ("/tmp/", "/var/folders/", "/private/var/folders/")
+            )
+            if not is_temp_run:
+                update_status({
+                    "status": run_status,
+                    "recipe": recipe,
+                    "layout": layout_name,
+                    "current_iter": iteration,
+                    "total_iters": num_iters,
+                    "reward_mean": round(float(reward_mean), 2),
+                    "percent": 100.0,
+                    "eta_seconds": 0,
+                    "checkpoint_dir": str(checkpoint_dir),
+                }, status_dir)
             try:
                 from gui.agent_database import AgentDatabase
                 agent_1_type = "ppo"

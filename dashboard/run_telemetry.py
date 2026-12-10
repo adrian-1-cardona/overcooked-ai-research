@@ -10,10 +10,18 @@ Features:
 - Raw data viewer with filtering
 """
 import os
+import sys
+from pathlib import Path
 import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from gui.model_catalog import layout_display_name
 
 st.set_page_config(page_title="Overcooked Gameplay Telemetry", layout="wide")
 
@@ -59,7 +67,7 @@ layout_name = df["layout_name"].iloc[0] if "layout_name" in df.columns else "Unk
 final_score = df["cumulative_sparse_reward"].iloc[-1] if "cumulative_sparse_reward" in df.columns else 0.0
 episodes = df["episode"].nunique() if "episode" in df.columns else 1
 
-col1.metric("Layout", layout_name)
+col1.metric("Layout", layout_display_name(layout_name))
 col2.metric("Total Timesteps", f"{total_steps}")
 col3.metric("Final Cumulative Score", f"{final_score:.1f}")
 col4.metric("Episodes", f"{episodes}")

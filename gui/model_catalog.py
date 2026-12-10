@@ -3,6 +3,60 @@ import json
 import re
 from pathlib import Path
 
+CANONICAL_AGENT_NAMES: dict[str, str] = {
+    "ppo": "ppo[self]",
+    "ppo_sp": "ppo[self]",
+    "ppo_bc": "ppo[bc]",
+    "bc": "bc",
+    "greedy": "greedy",
+    "random": "random",
+    "stay": "stay",
+    "human": "human",
+    "ppo_padded_all": "UC",
+    "ppo_padded": "UC",
+    "padded_all": "UC",
+    "uc": "UC",
+    "universal chef": "UC",
+    "ppo_padded_all_matched": "UC (matched)",
+    "ppo_new_self_matched": "ppo[new]",
+    "ppo[new]": "ppo[new]",
+    "ppo_new_self": "ppo[new] (legacy)",
+    "ppo_new": "ppo[new] (legacy)",
+    "ppo_new_sp": "ppo[new] (legacy)",
+    "ppo_fr_self": "ppo[fr,self]",
+    "fr_self": "ppo[fr,self]",
+    "ppo_fr_self_matched": "ppo[fr,self] (matched)",
+    "ppo_fr_bc": "ppo[fr,bc]",
+    "fr_bc": "ppo[fr,bc]",
+    "ppo_fr_bc_matched": "ppo[fr,bc] (matched)",
+    "ppo_greedy": "ppo[greedy]",
+    "ppo greedy": "ppo[greedy]",
+    "ppo_v_greedy": "ppo[self,greedy]",
+    "ppo v greedy": "ppo[self,greedy]",
+    "ppo_50_50": "ppo[self,greedy]",
+    "frgreedy": "ppo[fr,greedy]",
+    "fr_greedy": "ppo[fr,greedy]",
+    "frppovgreedy": "ppo[fr,self,greedy]",
+    "fr_ppo_v_greedy": "ppo[fr,self,greedy]",
+    "frsp": "ppo[fr,self,greedy]",
+    "fr_sp": "ppo[fr,self,greedy]",
+}
+
+LAYOUT_DISPLAY_NAMES: dict[str, str] = {
+    "cramped_room": "Cramped Room",
+    "asymmetric_advantages": "Asymmetric Advantages",
+    "coordination_ring": "Coordination Ring",
+    "forced_coordination": "Forced Coordination",
+    "counter_circuit_o_1order": "Counter Circuit",
+    "all_layouts": "All Maps",
+    "all_layouts_padded": "All Maps (Padded)",
+}
+
+
+def layout_display_name(layout: str) -> str:
+    """Return the user-facing layout name shared across GUI and Streamlit."""
+    return LAYOUT_DISPLAY_NAMES.get(str(layout), str(layout))
+
 
 def seed_display_name(path):
     """Keep display seed numbers identical to the saved training seed."""
@@ -26,6 +80,35 @@ def seed_display_name(path):
     if match:
         return f"UC[fr, s{int(match[2])}] (hold out {match[1]})"
     return None
+
+
+def agent_display_name(raw_name_or_path: str | Path) -> str:
+    """Return the canonical display name shared across GUI and Streamlit."""
+    raw = str(raw_name_or_path).strip()
+    if not raw:
+        return raw
+    target = raw.removeprefix("custom:")
+    leaf = Path(target).name if ("/" in target or "\\" in target or isinstance(raw_name_or_path, Path)) else target
+
+    seeded = seed_display_name(leaf)
+    if seeded:
+        return seeded
+
+    lowered = leaf.lower()
+    if lowered in CANONICAL_AGENT_NAMES:
+        return CANONICAL_AGENT_NAMES[lowered]
+
+    sp_match = re.fullmatch(r"ppo_sp_(.+)", lowered)
+    if sp_match:
+        return f"ppo[self] ({sp_match[1]})"
+
+    if leaf == "UC" or leaf.startswith(("ppo[", "UC[")):
+        return leaf
+
+    if "fr" in lowered or "stack" in lowered:
+        clean_name = leaf.replace("_", " ").lower()
+        return f"ppo[fr,{clean_name}]"
+    return f"ppo[{leaf}]"
 
 
 def training_block_reason(path):

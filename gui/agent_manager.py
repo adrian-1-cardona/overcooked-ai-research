@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from gui.model_catalog import seed_display_name
+from gui.model_catalog import agent_display_name, seed_display_name
 import os
 import sys
 import warnings
@@ -563,7 +563,7 @@ def create_agent(agent_type: str, agent_index: int, mdp: OvercookedGridworld, la
 
 def get_custom_trained_agents() -> list[tuple[str, str]]:
     """Scan models/, results/, and AgentDatabase for custom trained agent checkpoints."""
-    from gui.agent_database import AgentDatabase, _is_agent_checkpoint_dir
+    from gui.agent_database import AgentDatabase, _is_agent_checkpoint_dir, is_temp_or_checkpoint_path
     records = AgentDatabase.load(sync=False)
 
     seen_paths: set[str] = set()
@@ -574,7 +574,7 @@ def get_custom_trained_agents() -> list[tuple[str, str]]:
         ckpt_path_str = r.get("checkpoint_path")
         if ckpt_path_str:
             p = Path(ckpt_path_str)
-            if p.exists() and _is_agent_checkpoint_dir(p):
+            if not is_temp_or_checkpoint_path(p, allowed_root=REPO_ROOT) and p.exists() and _is_agent_checkpoint_dir(p):
                 candidate_paths.append(p)
 
     # 2. From models/ directory directly
@@ -604,53 +604,13 @@ def get_custom_trained_agents() -> list[tuple[str, str]]:
         resolved = str(p.resolve())
         if resolved in seen_paths:
             continue
+        if is_temp_or_checkpoint_path(p, allowed_root=REPO_ROOT):
+            continue
         if not _is_agent_checkpoint_dir(p):
             continue
 
         seen_paths.add(resolved)
-        name = p.name
-        meta_file = p / "metadata.json"
-        is_all_layouts = False
-        has_multi_layouts = any((p / l).is_dir() for l in ("cramped_room", "asymmetric_advantages"))
-        if meta_file.is_file():
-            try:
-                import json
-                with open(meta_file, "r", encoding="utf-8") as f:
-                    meta = json.load(f)
-                if meta.get("layout_name") in ("all_layouts", "all_maps"):
-                    is_all_layouts = True
-            except Exception:
-                pass
-        if has_multi_layouts:
-            is_all_layouts = True
-
-        if seed_display_name(p):
-            label = seed_display_name(p)
-        elif name in ("ppo_padded_all", "ppo_padded", "padded_all"):
-            label = "UC"
-        elif name == "ppo_new_self_matched":
-            label = "ppo[new]"
-        elif name in ("ppo_new_self", "ppo_new", "ppo_new_sp"):
-            label = "ppo[new] (legacy)"
-        elif name in ("ppo_fr_self", "fr_self"):
-            label = "ppo[fr,self]"
-        elif name in ("ppo_fr_bc", "fr_bc"):
-            label = "ppo[fr,bc]"
-        elif name in ("ppo_greedy", "ppo greedy"):
-            label = "ppo[greedy]"
-        elif name in ("ppo_v_greedy", "ppo v greedy", "ppo_50_50"):
-            label = "ppo[self,greedy]"
-        elif name in ("frgreedy", "fr_greedy"):
-            label = "ppo[fr,greedy]"
-        elif name in ("frppovgreedy", "fr_ppo_v_greedy", "frsp", "fr_sp"):
-            label = "ppo[fr,self,greedy]"
-        elif "ppo_sp" in name:
-            label = "ppo[self]"
-        elif "fr" in name.lower() or "stack" in name.lower():
-            clean_name = name.replace("_", " ").lower()
-            label = f"ppo[fr,{clean_name}]"
-        else:
-            label = f"ppo[{name}]"
+        label = agent_display_name(p)
         results.append((label, f"custom:{resolved}"))
     return sorted(results, key=lambda item: item[0].lower())
 

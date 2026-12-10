@@ -33,9 +33,24 @@ BENCHMARK_LAYOUT_NAMES = (
 )
 
 
+def is_temp_or_checkpoint_path(p: str | Path, *, allowed_root: str | Path | None = None) -> bool:
+    """Return True if path points inside a temporary test dir or an inner checkpoint folder."""
+    path = Path(p)
+    if path.name.startswith("checkpoint_"):
+        return True
+    if allowed_root is not None:
+        try:
+            if path.resolve().is_relative_to(Path(allowed_root).resolve()):
+                return False
+        except Exception:
+            pass
+    s = str(path)
+    return "pytest-of-" in s or s.startswith(("/tmp/", "/var/folders/", "/private/var/folders/"))
+
+
 def _is_agent_checkpoint_dir(p: Path) -> bool:
     """Check if directory represents a concrete trained agent checkpoint collection."""
-    if not p.is_dir() or p.name.startswith("."):
+    if not p.is_dir() or p.name.startswith(".") or p.name.startswith("checkpoint_"):
         return False
     has_meta = (p / "metadata.json").is_file()
     has_config = (p / "config.pkl").is_file()
@@ -77,7 +92,7 @@ class AgentDatabase:
         changed = False
         for r in records:
             p_str = r.get("checkpoint_path")
-            if p_str and Path(p_str).exists() and _is_agent_checkpoint_dir(Path(p_str)):
+            if p_str and not is_temp_or_checkpoint_path(p_str, allowed_root=REPO_ROOT) and Path(p_str).exists() and _is_agent_checkpoint_dir(Path(p_str)):
                 valid_records.append(r)
             else:
                 changed = True
@@ -171,6 +186,14 @@ class AgentDatabase:
         now = datetime.now()
         safe_name = name.strip() or f"Agent_{now.strftime('%H%M')}"
         resolved_path = str(Path(checkpoint_path).resolve())
+        if REGISTRY_FILE == (MODELS_DIR / "registry.json") and is_temp_or_checkpoint_path(resolved_path, allowed_root=REPO_ROOT):
+            return {
+                "id": f"{safe_name.lower().replace(' ', '_')}_{now.strftime('%Y%m%d_%H%M%S')}",
+                "name": safe_name,
+                "layout": layout,
+                "checkpoint_path": resolved_path,
+                "reward_mean": reward_mean,
+            }
 
         existing = next((r for r in records if r.get("checkpoint_path") == resolved_path), None)
         if existing:
