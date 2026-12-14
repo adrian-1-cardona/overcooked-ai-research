@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "temporary_run_directory": "/private/tmp/uc_bc_smoke_nhy1za39",
+  "rollout_workers": 1,
+  "partner_probability": 0.5,
+  "frame_stack": 4,
+  "ppo_weights_changed": true,
+  "policies": [
+    "ppo",
+    "bc_cramped_room",
+    "bc_asymmetric_advantages",
+    "bc_coordination_ring",
+    "bc_forced_coordination",
+    "bc_counter_circuit_o_1order"
+  ],
+  "iterations": [
+    {
+      "iteration": 1,
+      "environment_steps": 400,
+      "policy_episodes": {
+        "ppo": 1.5
+      },
+      "sparse_reward": 0.0
+    },
+    {
+      "iteration": 2,
+      "environment_steps": 800,
+      "policy_episodes": {
+        "ppo": 26.66621333333333,
+        "bc_cramped_room": 90.99752000000001
+      },
+      "sparse_reward": 30.0
+    }
+  ]
+}

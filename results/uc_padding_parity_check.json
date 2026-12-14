@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "layout": "cramped_room",
+      "verified_steps": 400,
+      "both_seats_exactly_match_training_encoding": true,
+      "seed0_episode_seed1000_score": 220
+    },
+    {
+      "layout": "asymmetric_advantages",
+      "verified_steps": 400,
+      "both_seats_exactly_match_training_encoding": true,
+      "seed0_episode_seed1000_score": 440
+    },
+    {
+      "layout": "coordination_ring",
+      "verified_steps": 400,
+      "both_seats_exactly_match_training_encoding": true,
+      "seed0_episode_seed1000_score": 0
+    },
+    {
+      "layout": "forced_coordination",
+      "verified_steps": 400,
+      "both_seats_exactly_match_training_encoding": true,
+      "seed0_episode_seed1000_score": 0
+    },
+    {
+      "layout": "counter_circuit_o_1order",
+      "verified_steps": 400,
+      "both_seats_exactly_match_training_encoding": true,
+      "seed0_episode_seed1000_score": 0
+    }
+  ]
+}

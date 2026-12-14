@@ -1,0 +1,125 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "training_seed": 0,
+      "layout": "cramped_room",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        220.0,
+        11,
+        20
+      ]
+    },
+    {
+      "training_seed": 0,
+      "layout": "asymmetric_advantages",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        440.0,
+        22,
+        0
+      ]
+    },
+    {
+      "training_seed": 0,
+      "layout": "coordination_ring",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        35
+      ]
+    },
+    {
+      "training_seed": 0,
+      "layout": "forced_coordination",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        0
+      ]
+    },
+    {
+      "training_seed": 0,
+      "layout": "counter_circuit_o_1order",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        3
+      ]
+    },
+    {
+      "training_seed": 1,
+      "layout": "cramped_room",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        200.0,
+        10,
+        34
+      ]
+    },
+    {
+      "training_seed": 1,
+      "layout": "asymmetric_advantages",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        440.0,
+        22,
+        0
+      ]
+    },
+    {
+      "training_seed": 1,
+      "layout": "coordination_ring",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        32
+      ]
+    },
+    {
+      "training_seed": 1,
+      "layout": "forced_coordination",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        0
+      ]
+    },
+    {
+      "training_seed": 1,
+      "layout": "counter_circuit_o_1order",
+      "reference_episode_seed": 1000,
+      "reference_and_batched_actions_identical": true,
+      "steps": 400,
+      "result": [
+        0.0,
+        0,
+        28
+      ]
+    }
+  ]
+}

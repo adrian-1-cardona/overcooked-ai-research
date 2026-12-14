@@ -17,11 +17,19 @@ Academic Papers & Citations:
   "On the Utility of Learning about Humans for Human-AI Coordination"
   https://arxiv.org/abs/1910.05789
   Pioneered the multi-agent Gym wrapping methodology for Overcooked-AI rollouts.
+- Mnih et al. (2013, 2015):
+  https://arxiv.org/abs/1312.5602
+  https://www.nature.com/articles/nature14236
+  Four consecutive observations provide temporal context to a feed-forward policy.
+  FIFO history, repeated initial-frame padding, and channel concatenation follow
+  OpenAI Baselines' FrameStack wrapper:
+  https://github.com/openai/baselines/blob/master/baselines/common/atari_wrappers.py
 """
 
 from __future__ import annotations
 
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -40,9 +48,11 @@ from human_aware_rl.rllib.rllib import OvercookedMultiAgent
 
 from training.greedy_policy import WorkerStateContext
 
+FRAME_STACK_SIZE = 4
+
 
 class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
-    """Extension of OvercookedMultiAgent supporting 'greedy' as a non-learning partner."""
+    """Multi-agent environment with four-frame PPO histories and raw partner inputs."""
 
     supported_agents = ["ppo", "bc", "greedy"]
 
@@ -55,9 +65,27 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         use_phi: bool = True,
         partner_type: str = "greedy",
         partner_prob: float = 1.0,
+        frame_stack: int = FRAME_STACK_SIZE,
+        bc_layout_names: list[str] | None = None,
+        repeat_current_frame: bool = False,
     ) -> None:
         self.partner_type = partner_type
         self.partner_prob = partner_prob
+        self.frame_stack = frame_stack
+        self.repeat_current_frame = repeat_current_frame
+        self.bc_layout_names = list(bc_layout_names or [])
+        self._bc_layout_by_terrain = {}
+        self._bc_envs = {}
+        if self.bc_layout_names:
+            from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
+            from overcooked_ai_py.mdp.overcooked_mdp import OvercookedGridworld
+            from training.padded_layouts import get_padded_mdp
+
+            for layout in self.bc_layout_names:
+                terrain = tuple(map(tuple, get_padded_mdp(layout).terrain_mtx))
+                self._bc_layout_by_terrain[terrain] = layout
+                canonical = OvercookedGridworld.from_layout_name(layout, old_dynamics=True)
+                self._bc_envs[layout] = OvercookedEnv.from_mdp(canonical, horizon=400, info_level=0)
         super().__init__(
             base_env,
             reward_shaping_factor=reward_shaping_factor,
@@ -68,15 +96,59 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         self.greedy_observation_space = gymnasium.spaces.Box(
             low=-1.0, high=1.0, shape=(1,), dtype=np.float32
         )
+        if self.bc_layout_names:
+            self._agent_ids = set(self.observation_space.spaces)
+
+    def _possible_agent_ids(self) -> list[str]:
+        kinds = ["ppo", "greedy", "bc", "random"]
+        kinds.extend(f"bc_{layout}" for layout in self.bc_layout_names)
+        return [f"{kind}_{seat}" for kind in kinds for seat in (0, 1)]
+
+    def _current_bc_layout(self) -> str:
+        terrain = tuple(map(tuple, self.base_env.mdp.terrain_mtx))
+        try:
+            return self._bc_layout_by_terrain[terrain]
+        except KeyError as exc:
+            raise ValueError("No BC partner registered for the sampled kitchen") from exc
 
     def _setup_observation_space(self, agents: list[str]) -> None:
-        super()._setup_observation_space(agents)
+        if hasattr(self, "observation_space") and self.observation_space is not None:
+            return
+
+        dummy_state = self.base_env.mdp.get_standard_start_state()
+        obs_shape = self.base_env.lossless_state_encoding_mdp(dummy_state)[0].shape
+        high = np.ones(obs_shape, dtype=np.float32) * float("inf")
+        low = np.zeros(obs_shape, dtype=np.float32)
+        single_frame_space = gymnasium.spaces.Box(low, high, dtype=np.float32)
+
+        k = getattr(self, "frame_stack", FRAME_STACK_SIZE)
+        if k > 1:
+            self.ppo_observation_space = gymnasium.spaces.Box(
+                low=np.concatenate([single_frame_space.low] * k, axis=-1),
+                high=np.concatenate([single_frame_space.high] * k, axis=-1),
+                dtype=single_frame_space.dtype,
+            )
+        else:
+            self.ppo_observation_space = single_frame_space
+
+        # BC observation space only computed if BC partner is actually involved
+        if self.partner_type == "bc" or any(a.startswith("bc") for a in agents):
+            encoder = (self._bc_envs[self._current_bc_layout()].featurize_state_mdp
+                       if self.bc_layout_names else self.base_env.featurize_state_mdp)
+            bc_obs_shape = encoder(dummy_state)[0].shape
+        else:
+            bc_obs_shape = (64,)
+
+        self.bc_observation_space = gymnasium.spaces.Box(
+            low=np.ones(bc_obs_shape, dtype=np.float32) * -100.0,
+            high=np.ones(bc_obs_shape, dtype=np.float32) * 100.0,
+            dtype=np.float32,
+        )
+
         self.greedy_observation_space = gymnasium.spaces.Box(
             low=-1.0, high=1.0, shape=(1,), dtype=np.float32
         )
-        all_possible_agents = [
-            "ppo_0", "ppo_1", "greedy_0", "greedy_1", "bc_0", "bc_1", "random_0", "random_1"
-        ]
+        all_possible_agents = self._possible_agent_ids()
         ob_space = {}
         for a in all_possible_agents:
             if a.startswith("ppo"):
@@ -88,10 +160,9 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         self.observation_space = gymnasium.spaces.Dict(ob_space)
 
     def _setup_action_space(self, agents: list[str]) -> None:
-        super()._setup_action_space(agents)
-        all_possible_agents = [
-            "ppo_0", "ppo_1", "greedy_0", "greedy_1", "bc_0", "bc_1", "random_0", "random_1"
-        ]
+        if hasattr(self, "action_space") and self.action_space is not None:
+            return
+        all_possible_agents = self._possible_agent_ids()
         action_sp = {
             a: gymnasium.spaces.Discrete(len(Action.ALL_ACTIONS))
             for a in all_possible_agents
@@ -116,6 +187,14 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
         if agent_id.startswith("ppo"):
             return lambda state: self.base_env.lossless_state_encoding_mdp(state)
         if agent_id.startswith("bc"):
+            if self.bc_layout_names:
+                # Coordinates are preserved by padding. Use the original kitchen's
+                # feature encoder/planner so added counters never alter BC inputs.
+                layout = self._current_bc_layout()
+                expected = f"bc_{layout}_"
+                if not agent_id.startswith(expected):
+                    raise ValueError(f"BC agent {agent_id} does not match kitchen {layout}")
+                return self._bc_envs[layout].featurize_state_mdp
             return lambda state: self.base_env.featurize_state_mdp(state)
         if agent_id.startswith("greedy"):
             return lambda state: (np.zeros((1,), dtype=np.float32), np.zeros((1,), dtype=np.float32))
@@ -137,7 +216,10 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
     def _populate_agents(self) -> list[str]:
         agents = ["ppo"]
         if np.random.uniform() < self.partner_prob:
-            agents.append(self.partner_type)
+            partner = self.partner_type
+            if partner == "bc" and self.bc_layout_names:
+                partner = f"bc_{self._current_bc_layout()}"
+            agents.append(partner)
         else:
             agents.append("ppo")
 
@@ -151,10 +233,76 @@ class OvercookedPartnerMultiAgent(OvercookedMultiAgent):
 
     def reset(self, regen_mdp: bool = True) -> dict[str, Any]:
         obs = super().reset(regen_mdp=regen_mdp)
+        # Reset also runs during the superclass constructor. Rebuild histories so
+        # no frames survive an episode boundary or a change in partner/seat.
+        k = getattr(self, "frame_stack", FRAME_STACK_SIZE)
+        if k > 1:
+            self._ppo_frame_buffers: dict[str, deque[np.ndarray]] = {
+                agent_id: deque([frame] * k, maxlen=k)
+                for agent_id, frame in obs.items()
+                if agent_id.startswith("ppo")
+            }
+            for agent_id, frames in self._ppo_frame_buffers.items():
+                obs[agent_id] = np.concatenate(frames, axis=-1)
+        else:
+            self._ppo_frame_buffers = {}
         self._update_worker_context()
         return obs
 
     def step(self, action_dict: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
         obs, rewards, dones, infos = super().step(action_dict)
+        if getattr(self, "frame_stack", FRAME_STACK_SIZE) > 1:
+            for agent_id, frames in self._ppo_frame_buffers.items():
+                if self.repeat_current_frame:
+                    frames.clear()
+                    frames.extend([obs[agent_id]] * self.frame_stack)
+                else:
+                    frames.append(obs[agent_id])
+                # Oldest to newest; only PPO observations contain temporal history.
+                obs[agent_id] = np.concatenate(frames, axis=-1)
         self._update_worker_context()
         return obs, rewards, dones, infos
+
+
+def create_padded_multi_layout_env(
+    layout_names: list[str] | None = None,
+    horizon: int = 400,
+    partner_type: str = "ppo",
+    partner_prob: float = 0.0,
+    frame_stack: int = FRAME_STACK_SIZE,
+    reward_shaping_factor: float = 1.0,
+    reward_shaping_horizon: float = 5000000,
+    repeat_current_frame: bool = False,
+) -> OvercookedPartnerMultiAgent:
+    """Create an OvercookedPartnerMultiAgent environment that samples a padded 9x5 layout on reset."""
+    import random
+    from overcooked_ai_py.mdp.overcooked_env import OvercookedEnv
+    from training.padded_layouts import get_padded_mdp, PADDED_LAYOUT_GRIDS
+
+    if layout_names is None:
+        layout_names = list(PADDED_LAYOUT_GRIDS.keys())
+
+    if not layout_names or len(set(layout_names)) != len(layout_names):
+        raise ValueError("Choose a nonempty, unique set of training kitchens")
+    padded_mdps = [get_padded_mdp(name) for name in layout_names]
+
+    def mdp_gen(_info: Any = None) -> Any:
+        return random.choice(padded_mdps)
+
+    base_env = OvercookedEnv(
+        mdp_generator_fn=mdp_gen,
+        horizon=horizon,
+        num_mdp=len(padded_mdps),
+    )
+    return OvercookedPartnerMultiAgent(
+        base_env=base_env,
+        reward_shaping_factor=reward_shaping_factor,
+        reward_shaping_horizon=reward_shaping_horizon,
+        use_phi=False,
+        partner_type=partner_type,
+        partner_prob=partner_prob,
+        frame_stack=frame_stack,
+        bc_layout_names=layout_names if partner_type == "bc" else None,
+        repeat_current_frame=repeat_current_frame,
+    )
+
