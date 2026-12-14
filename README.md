@@ -40,7 +40,7 @@ Requires Python 3.10 (`>=3.10,<3.11`). For proposal details and methodology, see
 python runover.py
 ```
 
-
+Generated results are written under `overcooked-agent-eval/results/` and are ignored by Git.
 
 ## Structure
 
@@ -96,3 +96,12 @@ For research background and foundational literature, see:
 
 
 **Advisor:** Prof. Rodrigo Canaan ([rcanaan@calpoly.edu](mailto:rcanaan@calpoly.edu))
+
+---
+
+## Project Documentation
+- overcooked repo : https://github.com/HumanCompatibleAI/overcooked_ai
+- [`overcooked-agent-eval/`](overcooked-agent-eval/) contains custom agents, experiments, metrics, and tests.
+- [`project_docs/`](project_docs/) contains the proposal and research notes.
+- [`work_done/`](work_done/) contains milestone reports and reproduction details.
+- [`external/overcooked_ai/`](external/overcooked_ai/) is the read-only upstream submodule.
